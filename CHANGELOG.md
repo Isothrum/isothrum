@@ -9,6 +9,8 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [3.0.2] — 2026-11-29
+
 ### Fixed
 
 - **Vagrant installed from an app on a Mac is found without a restart.** A Mac with Apple
