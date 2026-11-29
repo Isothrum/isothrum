@@ -9,6 +9,14 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Vagrant installed from an app on a Mac is found without a restart.** A Mac with Apple
+  silicon has no `/usr/local/bin` until Vagrant's installer makes it for its link, and the tool
+  path added only the folders that existed when the app opened, so the next machine check still
+  said Vagrant was missing. On macOS, `/usr/local/bin` and `/opt/homebrew/bin` are now on the
+  tool path before they exist, as Vagrant's folder already was on Windows.
+
 ## [3.0.1] — 2026-11-27
 
 ### Fixed
