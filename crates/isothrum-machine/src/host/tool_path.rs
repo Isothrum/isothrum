@@ -127,7 +127,10 @@ fn windows_dirs(env: &Env) -> Vec<PathBuf> {
 
 /// The folders added even before they exist, so a tool installed there while the process runs
 /// is found without a restart: on Linux the per-user Google Cloud SDK earlier installs made, on
-/// Windows Vagrant's folder under the system drive (where its installer puts it).
+/// Windows Vagrant's folder under the system drive (where its installer puts it), on macOS
+/// `/usr/local/bin` and Homebrew's: a Mac with Apple silicon has no `/usr/local/bin` until an
+/// installer makes it for its link (Vagrant's, the AWS CLI's), nor Homebrew's folder until
+/// Homebrew is installed.
 #[must_use]
 pub fn future_dirs(os: HostOs, env: &Env) -> Vec<PathBuf> {
     match os {
@@ -136,7 +139,7 @@ pub fn future_dirs(os: HostOs, env: &Env) -> Vec<PathBuf> {
             let drive = env.var("SystemDrive").map_or_else(|| "C:".to_owned(), |d| d.to_string_lossy().into_owned());
             vec![PathBuf::from(format!("{drive}\\HashiCorp\\Vagrant\\bin"))]
         }
-        HostOs::Macos => Vec::new(),
+        HostOs::Macos => ["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from).to_vec(),
     }
 }
 
