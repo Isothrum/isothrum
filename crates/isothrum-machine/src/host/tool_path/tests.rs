@@ -107,14 +107,17 @@ fn macos_finds_the_tools_that_ship_inside_app_bundles() {
 }
 
 #[test]
-fn the_future_folders_are_the_per_user_sdk_and_vagrants_under_the_system_drive() {
+fn the_future_folders_are_the_per_user_sdk_vagrants_under_the_system_drive_and_the_mac_link_folders() {
     assert_eq!(
         future_dirs(HostOs::Linux, &env(&[], Some("/home/ada"), &[])),
         dirs(&["/home/ada/google-cloud-sdk/bin"])
     );
     assert_eq!(shown(&future_dirs(HostOs::Windows, &windows_env(&[]))), [r"D:\HashiCorp\Vagrant\bin"]);
     assert_eq!(shown(&future_dirs(HostOs::Windows, &Env::default())), [r"C:\HashiCorp\Vagrant\bin"]);
-    assert_eq!(future_dirs(HostOs::Macos, &env(&[], Some("/Users/ada"), &[])), Vec::<PathBuf>::new());
+    assert_eq!(
+        future_dirs(HostOs::Macos, &env(&[], Some("/Users/ada"), &[])),
+        dirs(&["/usr/local/bin", "/opt/homebrew/bin"])
+    );
 }
 
 /// The caller's own tool folders go last, even before they exist: after a hypervisor's (Fusion's
@@ -133,10 +136,23 @@ fn existing_tool_folders_then_the_callers_own_go_after_the_path() {
     .unwrap();
     assert_eq!(
         out,
-        [PathBuf::from("/usr/bin"), "/bin".into(), "/opt/homebrew/bin".into(), fusion.to_path_buf(), own]
+        [
+            PathBuf::from("/usr/bin"),
+            "/bin".into(),
+            "/opt/homebrew/bin".into(),
+            fusion.to_path_buf(),
+            "/usr/local/bin".into(),
+            own
+        ]
     );
-    // Nothing exists, nothing is placed, no future folder on macOS: nothing to change.
-    assert_eq!(augmented_where(HostOs::Macos, &env(&["/usr/bin"], None, &[]), &[], |_| false), None);
+    // A Mac with Apple silicon has no `/usr/local/bin` when the app opens: Vagrant's installer
+    // makes it for its link, and the next check finds `vagrant` there without a restart.
+    assert_eq!(
+        augmented_where(HostOs::Macos, &env(&["/usr/bin"], None, &[]), &[], |_| false),
+        Some(dirs(&["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]))
+    );
+    // Nothing exists, nothing is placed, no future folder: nothing to change.
+    assert_eq!(augmented_where(HostOs::Linux, &env(&["/usr/bin"], None, &[]), &[], |_| false), None);
 }
 
 #[test]
