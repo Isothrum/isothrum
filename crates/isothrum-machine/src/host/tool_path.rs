@@ -84,7 +84,19 @@ pub fn tool_dirs(os: HostOs, env: &Env) -> Vec<PathBuf> {
     match os {
         HostOs::Macos => dirs.extend(mac_bundle_dirs(env.home.as_deref())),
         HostOs::Windows => dirs.extend(windows_dirs(env)),
-        HostOs::Linux => {}
+        HostOs::Linux => dirs.extend(linuxbrew_dirs(env.home.as_deref())),
+    }
+    dirs
+}
+
+/// Homebrew on Linux ("Linuxbrew"), the way Colima's own instructions install it there: its
+/// shared prefix, else its per-user one. A desktop-opened app doesn't get them from the shell's
+/// profile.
+fn linuxbrew_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = ["/home/linuxbrew/.linuxbrew/bin", "/home/linuxbrew/.linuxbrew/sbin"].map(PathBuf::from).into();
+    if let Some(home) = home {
+        dirs.push(home.join(".linuxbrew/bin"));
+        dirs.push(home.join(".linuxbrew/sbin"));
     }
     dirs
 }
