@@ -113,13 +113,20 @@ pub struct PackageManager {
 
 /// The context's host's package manager ([`crate::Host::packages`]) and whether it answers its
 /// `--version`; when the host has none, the one its OS usually has ([`usual_packages`]), not
-/// installed.
+/// installed. One that started but ran out of the probe's time is installed, its version unsaid:
+/// winget's first run in a session can take that long (Windows starts its App Installer package),
+/// and a setup would otherwise send the user to the Store for a winget they have.
 pub async fn package_manager(cx: &Context) -> PackageManager {
-    let answer = match cx.host.packages {
-        Some(packages) => cx.read_ok(packages.program(), &["--version"]).await.ok(),
-        None => None,
+    let (answer, slow) = match cx.host.packages {
+        Some(packages) => match cx.probe(packages.program(), &["--version"]).await {
+            Ok(captured) => (captured.output().ok(), false),
+            Err(unanswered) => (None, unanswered.tool_is_there()),
+        },
+        None => (None, false),
     };
-    package_manager_of(cx.host.packages, cx.host.os, answer.as_deref())
+    let mut found = package_manager_of(cx.host.packages, cx.host.os, answer.as_deref());
+    found.installed |= slow;
+    found
 }
 
 /// The package manager `packages` (else `os`'s usual one), given its `--version` output when it

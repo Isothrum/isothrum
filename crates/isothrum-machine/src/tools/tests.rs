@@ -78,6 +78,19 @@ async fn a_package_manager_that_fails_its_version_is_not_installed() {
     assert_eq!(package_manager(&working).await.version.as_deref(), Some("apt 2.9.8 (amd64)"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_package_manager_past_the_probes_time_is_installed_without_a_version() {
+    // winget's first run in a session can outlast the probe: it is there, the Store isn't offered.
+    let host = crate::Host {
+        packages: Some(Packages::Winget),
+        os: crate::HostOs::Windows,
+        ..linux_host(std::path::Path::new("/nonexistent/isothrum-machine-test"))
+    };
+    let cx = Context::new(Arc::new(crate::testing::Stuck), host);
+    let found = package_manager(&cx).await;
+    assert_eq!((found.name.as_str(), found.installed, found.version), ("winget", true, None));
+}
+
 #[test]
 fn a_host_without_a_package_manager_names_its_oss_usual_one_not_installed() {
     let missing = package_manager_of(None, crate::HostOs::Macos, None);
