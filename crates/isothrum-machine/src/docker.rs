@@ -355,6 +355,22 @@ pub fn running_of(engines: &[EngineStatus]) -> Vec<Engine> {
     engines.iter().filter(|e| e.running).map(|e| e.engine).collect()
 }
 
+/// The engines installed here, running or not: each with a Docker context among `engines`, and
+/// Docker Desktop when one of its install's files is in `devices`.
+#[must_use]
+pub fn installed_of(engines: &[EngineStatus], devices: &crate::host::Devices) -> Vec<Engine> {
+    let mut found: Vec<Engine> = Vec::new();
+    for engine in engines.iter().map(|e| e.engine) {
+        if !found.contains(&engine) {
+            found.push(engine);
+        }
+    }
+    if !found.contains(&Engine::DockerDesktop) && devices.docker_desktop_installs.iter().any(|p| p.exists()) {
+        found.push(Engine::DockerDesktop);
+    }
+    found
+}
+
 /// Why an engine's context couldn't be found or used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

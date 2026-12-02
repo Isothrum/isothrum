@@ -176,3 +176,22 @@ fn vagrant_isnt_installed_on_linux_arm64_where_its_vendor_ships_no_build() {
         );
     }
 }
+
+/// What a setup's plan knows it would refuse before running anything is what the install
+/// refuses: no plan offers an install that then fails.
+#[test]
+fn the_refusals_known_before_running_are_the_installs_own() {
+    for arch in [Arch::Amd64, Arch::Arm64] {
+        for packages in [LinuxPackages::Apt, LinuxPackages::Dnf] {
+            let mut host = crate::testing::linux_host(std::path::Path::new("/nonexistent/isothrum-refusals"));
+            host.arch = arch;
+            host.packages = Some(Packages::Linux(packages));
+            for dep in Dependency::ALL.into_iter().filter(|d| d.runs_on(HostOs::Linux)) {
+                let refused = install(dep, host.packages, arch, Some("ada"), &prompted())
+                    .err()
+                    .filter(|r| matches!(r, Refusal::AptOnly { .. } | Refusal::NoBuild { .. }));
+                assert_eq!(crate::install::refused_before_running(dep, &host), refused, "{dep:?} {arch:?} {packages:?}");
+            }
+        }
+    }
+}
