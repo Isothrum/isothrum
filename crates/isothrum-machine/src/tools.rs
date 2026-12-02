@@ -115,7 +115,7 @@ pub struct PackageManager {
 /// `--version`; when the host has none, the one its OS usually has ([`usual_packages`]), not
 /// installed. One that started but ran out of the probe's time is installed, its version unsaid:
 /// winget's first run in a session can take that long (Windows starts its App Installer package),
-/// and the setup would otherwise send the player to the Store for a winget they have.
+/// and a setup would otherwise send the user to the Store for a winget they have.
 pub async fn package_manager(cx: &Context) -> PackageManager {
     let (answer, slow) = match cx.host.packages {
         Some(packages) => match cx.probe(packages.program(), &["--version"]).await {
