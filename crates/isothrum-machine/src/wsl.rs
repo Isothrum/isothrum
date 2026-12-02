@@ -143,14 +143,20 @@ pub fn classify(p: &Probes) -> WslState {
         return WslState::NeedsReboot;
     }
     // A restart is pending and WSL is partly there: that restart finishes it. Never a second time
-    // once the caller restarted for it: what is left isn't a restart's to fix.
-    if (wsl || platform_on) && pending && !p.restarted_for_wsl {
+    // once the caller restarted for it: what is left isn't a restart's to fix. Nor when the
+    // platform reads off: a feature turned on reads as on before its restart, so the pending
+    // restart is someone else's (an update's) and leaves WSL 2 without its platform, as Docker
+    // Desktop then says ("Virtual Machine Platform is not enabled"). The caller's own install
+    // this boot was settled above.
+    if (wsl || platform_on) && pending && !platform_off && !p.restarted_for_wsl {
         return WslState::NeedsReboot;
     }
     let wsl_failed = matches!(p.status, Run::Failed | Run::Missing);
     let no_services = p.lxss_service == Some(false) && p.wsl_service == Some(false);
-    // Nothing of WSL, as both the services and wsl.exe say; or WSL 1 only, without the platform.
-    if (!wsl && !platform_on && wsl_failed && (no_services || platform_off)) || (wsl && platform_off && !pending) {
+    // Nothing of WSL, as both the services and wsl.exe say; or WSL without the platform (WSL 1
+    // only, or the Store WSL on a computer whose platform was never turned on), restart pending
+    // or not.
+    if (!wsl && !platform_on && wsl_failed && (no_services || platform_off)) || (wsl && platform_off) {
         return WslState::Missing;
     }
     // Among the rest: on, yet no hypervisor (virtualization off in the firmware, most likely).

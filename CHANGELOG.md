@@ -9,6 +9,21 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [3.0.3] — 2026-12-02
+
+### Fixed
+
+- **winget is found when its first run is slow.** winget's first `--version` in a Windows session
+  can take longer than the check's probe time while Windows starts its App Installer package, and
+  the check then said winget was missing, so the setup offered to get it from the Store. A package
+  manager that started but ran out of the probe's time is now found installed, its version unsaid.
+
+- **WSL 2 without the Virtual Machine Platform isn't sent to a restart.** With WSL installed, the
+  Virtual Machine Platform off and Windows waiting for a restart for something else (an update),
+  the WSL check said a restart would finish WSL 2. That restart turns nothing on (Docker Desktop
+  then says the Virtual Machine Platform is not enabled). The check now says WSL 2 is missing, so
+  it is turned on; after the caller's own install, the restart is still asked for.
+
 ## [3.0.2] — 2026-11-29
 
 ### Fixed
