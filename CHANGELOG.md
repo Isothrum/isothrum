@@ -9,6 +9,8 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [3.0.3] — 2026-12-02
+
 ### Fixed
 
 - **winget is found when its first run is slow.** winget's first `--version` in a Windows session
