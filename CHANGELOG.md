@@ -41,6 +41,12 @@ Terraform), usable on any project of those formats.
   refuses to create an app execution alias such as `winget.exe` that way, so every winget step
   failed unstarted with "Access is denied". Such a tool is now created suspended, put in its job,
   then resumed; every other tool is still created inside its job.
+- **Docker Desktop on Linux waits for the kvm group.** Its VM runs on KVM, and it refuses to start
+  (`UserCanAccessDevKVM`) until its user's kvm group applies; a setup offered its start anyway,
+  which failed each time. The group joined since logging in now asks for a new login, and a start
+  whose systemd user manager lacks the group (one started before the account joined it, or a
+  lingering one, which a new login doesn't start again) isn't run: it says to restart, or how to
+  join the group (`docker::StartFailed::KvmGroupMissing`).
 - **Linux Homebrew's folders are searched.** Colima installed through Homebrew on Linux
   (`/home/linuxbrew/.linuxbrew/bin`, `~/.linuxbrew/bin`) is now found from an app opened from the
   desktop.
