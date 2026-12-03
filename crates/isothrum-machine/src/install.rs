@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::context::Context;
-use crate::host::{ALL_OSES, Arch, HostOs};
+use crate::host::{ALL_OSES, Arch, HostOs, LinuxPackages, Packages};
 use crate::providers::{Provider, ProviderRow};
 
 pub mod added;
@@ -135,6 +135,12 @@ const VAGRANT_NO_BUILD: &[NoBuild] = &[NoBuild {
     why: "HashiCorp ships no Linux arm64 build, and the distribution's Vagrant is older than the 2.4.0 a run needs (an older one adds a box's x86_64 build on an arm64 computer)",
 }];
 
+/// Azure CLI's own Linux install, where a setup doesn't install it (dnf, no package manager).
+const AZURE_CLI_PAGE: &str = "https://learn.microsoft.com/cli/azure/install-azure-cli-linux";
+
+/// Google Cloud CLI's own install, where a setup doesn't install it.
+const GCLOUD_PAGE: &str = "https://cloud.google.com/sdk/docs/install";
+
 const GCLOUD_NO_BUILD: &[NoBuild] = &[NoBuild {
     os: HostOs::Windows,
     arch: Arch::Arm64,
@@ -210,10 +216,10 @@ impl Dependency {
             },
             Dependency::Libvirt => row(Runs::As(Provider::Libvirt), None, None, Some("https://libvirt.org/")),
             Dependency::Awscli => row(ANY, Some(("aws", &["--version"])), Some("Amazon.AWSCLI"), None),
-            Dependency::Azurecli => row(ANY, Some(("az", &["version"])), Some("Microsoft.AzureCLI"), None),
+            Dependency::Azurecli => row(ANY, Some(("az", &["version"])), Some("Microsoft.AzureCLI"), Some(AZURE_CLI_PAGE)),
             Dependency::Gcloud => ToolRow {
                 no_build: GCLOUD_NO_BUILD,
-                ..row(ANY, Some(("gcloud", &["--version"])), Some("Google.CloudSDK"), None)
+                ..row(ANY, Some(("gcloud", &["--version"])), Some("Google.CloudSDK"), Some(GCLOUD_PAGE))
             },
             Dependency::Wsl => row(Runs::On(&[HostOs::Windows]), None, None, None),
             Dependency::VmwareUtility => row(ANY, None, None, Some("https://developer.hashicorp.com/vagrant/install/vmware")),
@@ -474,6 +480,25 @@ pub fn plan(dep: Dependency, host: &crate::host::Host, user: Option<&str>, eleva
         last.interactions = interactions(dep, host, elevation, user);
     }
     Ok(steps)
+}
+
+/// Why a setup would refuse to install `dep` on `host` for a reason known before anything runs,
+/// when it would: its vendor ships no build here ([`Refusal::NoBuild`]), or, on a Linux
+/// distribution served through dnf, it installs through apt only ([`Refusal::AptOnly`], as
+/// [`linux::install`] refuses it). A setup's plan offers no install of it then, but its user's own
+/// install. Nothing is run or written.
+#[must_use]
+pub fn refused_before_running(dep: Dependency, host: &crate::host::Host) -> Option<Refusal> {
+    if let Some(why) = dep.no_build(host.os, host.arch) {
+        return Some(Refusal::NoBuild {
+            dependency: dep,
+            os: host.os,
+            arch: host.arch,
+            why,
+        });
+    }
+    let dnf = host.os == HostOs::Linux && host.packages == Some(Packages::Linux(LinuxPackages::Dnf));
+    (dnf && matches!(dep, Dependency::Azurecli | Dependency::Gcloud | Dependency::VmwareUtility)).then_some(Refusal::AptOnly { dependency: dep })
 }
 
 /// [`plan`]'s steps, as the host's OS makes them.

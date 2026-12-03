@@ -148,3 +148,56 @@ fn vmwares_plugin_is_planned_only_after_its_utilitys_install() {
         "the utility is its user's to install: no plugin before it"
     );
 }
+
+/// Regression: on Fedora (dnf) the setup offered VMware's utility, which installs through apt
+/// only, and queued its plugin after it; on Linux arm64 it offered Vagrant, whose vendor ships no
+/// build there. Both installs were refused when run. Each is its user's now, with no plugin.
+#[test]
+fn an_install_refused_here_is_its_users_and_vmwares_plugin_waits_for_it() {
+    let mut vmware = status(Provider::VmwareDesktop, true, None);
+    vmware.plugin = Some("vagrant-vmware-desktop".into());
+    vmware.utility = Some(crate::providers::UtilityState::Missing);
+    vmware.needs = needs(true, false, vmware.utility);
+    let mut m = bare(HostOs::Linux, vec![vmware]);
+    m.host.packages = Some(crate::host::Packages::Linux(crate::host::LinuxPackages::Dnf));
+    let o = options(&m, false);
+    assert_eq!(o.own_installs, [Dependency::Azurecli, Dependency::Gcloud, Dependency::VmwareUtility]);
+    let vagrant = &o.hypervisors[0].vagrant;
+    assert_eq!(vagrant.iter().map(Action::kind).collect::<Vec<_>>(), ["manual"], "{vagrant:?}");
+    assert!(
+        matches!(
+            &vagrant[0],
+            Action::Manual {
+                dependency: Some(Dependency::VmwareUtility),
+                url: Some(_),
+                ..
+            }
+        ),
+        "{vagrant:?}"
+    );
+
+    let mut libvirt = status(Provider::Libvirt, true, None);
+    libvirt.needs = vec![Need::Vagrant];
+    let mut arm = bare(HostOs::Linux, vec![libvirt]);
+    arm.host.arch = crate::host::Arch::Arm64;
+    assert_eq!(options(&arm, false).own_installs, [Dependency::Vagrant]);
+    let on_arm = &options(&arm, false).hypervisors[0].vagrant;
+    assert!(
+        matches!(
+            &on_arm[..],
+            [Action::Manual {
+                dependency: Some(Dependency::Vagrant),
+                ..
+            }]
+        ),
+        "{on_arm:?}"
+    );
+    arm.host.arch = crate::host::Arch::Amd64;
+    assert!(matches!(
+        &options(&arm, false).hypervisors[0].vagrant[..],
+        [Action::Install {
+            dependency: Dependency::Vagrant,
+            ..
+        }]
+    ));
+}

@@ -78,6 +78,7 @@ fn a_restart_for_wsl_ends_the_pass_and_docker_desktop_starts_only_after_it() {
     let mut m = bare(HostOs::Windows, Vec::new());
     m.wsl = Some(WslState::NeedsReboot);
     m.docker.installed = true;
+    m.docker.engines_installed = vec![Engine::DockerDesktop];
     let p = plan_of(&m, &wanted(&[SetupPath::Docker], &[]));
     assert_eq!(steps(&p), named(&[("wsl", "restart")]));
     assert!(p.steps[0].action.ends_pass());
@@ -119,9 +120,19 @@ fn each_engine_says_what_makes_it_the_one_docker_uses() {
     m.docker.installed = true;
     m.docker.denied = true;
     m.docker.engines_running = vec![Engine::Colima];
+    m.docker.engines_installed = vec![Engine::DockerDesktop, Engine::Native, Engine::Colima];
     let o = options(&m, false);
     let actions: Vec<&str> = o.engines.iter().map(|e| e.actions[0].kind()).collect();
     assert_eq!(actions, ["start", "relogin", "use"]);
+    // An engine not found installed isn't offered a start (it would fail): its site instead.
+    m.docker.engines_installed = vec![Engine::Native, Engine::Colima];
+    let desktop = &options(&m, false).engines[0].actions[0];
+    assert_eq!(
+        left_alone(desktop),
+        Some(LeftAlone::LinksOut {
+            url: Some(Engine::DockerDesktop.url().into())
+        })
+    );
     let p = plan(&m, &o, &wanted(&[SetupPath::Docker], &[]));
     assert_eq!(steps(&p), named(&[("docker", "relogin")]));
     m.docker.denied = false;

@@ -104,6 +104,10 @@ fn macos_finds_the_tools_that_ship_inside_app_bundles() {
     }
     let linux = tool_dirs(HostOs::Linux, &env(&[], Some("/home/ada"), &[]));
     assert!(linux.iter().all(|d| !d.starts_with("/Applications")), "{linux:?}");
+    // Homebrew on Linux (Colima's own install there): its shared prefix and its per-user one.
+    for dir in ["/home/linuxbrew/.linuxbrew/bin", "/home/ada/.linuxbrew/bin"] {
+        assert!(linux.iter().any(|d| d == Path::new(dir)), "{dir} missing from {linux:?}");
+    }
 }
 
 #[test]
