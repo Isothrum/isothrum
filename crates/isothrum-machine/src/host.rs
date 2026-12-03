@@ -158,6 +158,10 @@ pub struct Devices {
     /// `Docker.app` in `/Applications` or `~/Applications` (macOS), `Docker Desktop.exe` under
     /// `%ProgramFiles%` (Windows), `/opt/docker-desktop` or its user service (Linux).
     pub docker_desktop_installs: Vec<PathBuf>,
+    /// What Docker Engine's install leaves on Linux: its daemon (`dockerd`) or its systemd unit.
+    /// Without one, the Docker CLI's `default` context reaches no Docker Engine here (the CLI
+    /// alone, Docker Desktop's package among others, lists it anyway).
+    pub docker_engine_installs: Vec<PathBuf>,
     /// UTM's app bundle (macOS): in `/Applications`, else in the user's own `~/Applications` (an
     /// install without an administrator's password); `/Applications/UTM.app` when in neither.
     pub utm_app: PathBuf,
@@ -287,6 +291,24 @@ fn docker_desktop_installs(os: HostOs) -> Vec<PathBuf> {
     }
 }
 
+/// What a Docker Engine install leaves on `os` ([`Devices::docker_engine_installs`]): Linux only.
+fn docker_engine_installs(os: HostOs, root: &Path) -> Vec<PathBuf> {
+    if os != HostOs::Linux {
+        return Vec::new();
+    }
+    [
+        "usr/bin/dockerd",
+        "usr/sbin/dockerd",
+        "usr/local/bin/dockerd",
+        "usr/lib/systemd/system/docker.service",
+        "lib/systemd/system/docker.service",
+        "etc/systemd/system/docker.service",
+    ]
+    .iter()
+    .map(|p| root.join(p))
+    .collect()
+}
+
 /// Docker Desktop's settings files in its folder `dir`: today's, then the one before 4.34.
 fn docker_desktop_settings(dir: &Path) -> Vec<PathBuf> {
     vec![dir.join("settings-store.json"), dir.join("settings.json")]
@@ -347,6 +369,7 @@ impl Devices {
                 .join(".docker/run/docker.sock"),
             docker_desktop_settings: docker_desktop_settings(&docker_desktop_folder(os)),
             docker_desktop_installs: docker_desktop_installs(os),
+            docker_engine_installs: docker_engine_installs(os, Path::new("/")),
             utm_app: utm_app(&mac_bases),
             hyperv_service: windows_folder("SystemRoot", "C:\\Windows").join("System32").join("vmms.exe"),
             vmware_utility,
@@ -394,6 +417,7 @@ impl Devices {
                 root.join("Program Files/Docker/Docker/Docker Desktop.exe"),
                 root.join("opt/docker-desktop"),
             ],
+            docker_engine_installs: docker_engine_installs(HostOs::Linux, root),
             utm_app: root.join("Applications/UTM.app"),
             hyperv_service: root.join("Windows/System32/vmms.exe"),
             vmware_utility: root.join("opt/vagrant-vmware-desktop/bin/vagrant-vmware-utility"),

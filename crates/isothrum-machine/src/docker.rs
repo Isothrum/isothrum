@@ -321,7 +321,7 @@ fn contexts_from(listing: &str) -> Vec<(String, bool)> {
 /// [`daemon_os`]): a stopped engine fails fast, and one waking up (Docker Desktop's Resource
 /// Saver, a cold CLI on Windows) answers within it. A context that answers names its engine from the daemon's operating system
 /// too, so `default` on a Mac reads as the desktop app behind it; one that doesn't is known by its
-/// name alone. Two contexts to one engine keep the first (the current one first of all). None
+/// name alone (Linux's `default` only with Docker Engine installed). Two contexts to one engine keep the first (the current one first of all). None
 /// when the contexts can't be listed (no Docker CLI).
 pub async fn engines(cx: &Context) -> Vec<EngineStatus> {
     let mut listed = contexts(cx).await.unwrap_or_default();
@@ -333,6 +333,9 @@ pub async fn engines(cx: &Context) -> Vec<EngineStatus> {
         let engine = match &answer {
             Some(daemon_os) => engine_named(daemon_os, &name),
             None => match context_engine(&name, cx.host.os) {
+                // Linux's `default` context is the CLI's own: a Docker Engine only once one is
+                // installed (the CLI alone lists it too).
+                Some(Engine::Native) if !cx.host.devices.docker_engine_installs.iter().any(|p| p.exists()) => continue,
                 Some(engine) => engine,
                 None => continue,
             },
