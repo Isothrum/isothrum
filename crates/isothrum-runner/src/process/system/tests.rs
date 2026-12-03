@@ -105,6 +105,23 @@ async fn stdin_comes_from_a_file_and_env_and_cwd_are_the_specs() {
     assert_eq!(lines, [(Stream::Stdout, format!("hello from {name}"))]);
 }
 
+/// Regression: `winget`, an app execution alias (a 0-byte placeholder in `WindowsApps`), couldn't
+/// start at all: Windows refuses to create one in a job, "Access is denied", and every winget
+/// install step failed unstarted. It now starts, in its job. Skipped where winget isn't installed.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_app_execution_alias_such_as_winget_starts() {
+    let out = match capture(&SystemProcesses::default(), &spec("winget", &["--version"])).await {
+        Err(ProcessError::Missing { .. }) => {
+            eprintln!("skipped: winget isn't installed here");
+            return;
+        }
+        started => started.unwrap(),
+    };
+    assert!(out.success(), "{out:?}");
+    assert!(out.stdout.iter().any(|line| line.trim_start().starts_with('v')), "{out:?}");
+}
+
 #[test]
 fn only_the_windows_wrappers_go_through_cmd() {
     let az = spec("az", &["account", "show"]);
