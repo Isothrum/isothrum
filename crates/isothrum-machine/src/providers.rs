@@ -36,6 +36,7 @@ use reasons::{plugin_too_old, unavailable_reason};
 
 use found::{Found, hypervisor_found, hypervisor_version};
 pub use helper::{Helper, helpers};
+pub(crate) use kvm::{account_in, lingers, user_manager_lacks_kvm};
 pub use kvm::{groups_pending, kvm_group, login_groups, uses_kvm};
 pub use needs::{Need, UtilityState, needs, vmware_utility};
 pub use unavailable::Unavailable;

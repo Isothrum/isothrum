@@ -9,6 +9,52 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-02
+
+### Changed
+
+- **Breaking: `setup::DockerFound` and `setup::Options` each have a new public field**
+  (`engines_installed`, `own_installs`, below). Code that builds either with a struct literal
+  sets the new field: `engines_installed` from `docker::installed_of`, `own_installs` as
+  `setup::options` works it out (`Options::empty()` still gives an empty one).
+
+### Added
+
+- **The setup knows which engines are installed.** `DockerFound::engines_installed`, from
+  `docker::installed_of`: the engines with a Docker context, and Docker Desktop from its install's
+  files (`Devices::docker_desktop_installs`), as its Linux build has no context while stopped. A
+  caller that builds `DockerFound` itself sets it.
+- **The setup says which installs are its user's.** `Options::own_installs` lists the tools that
+  run here which a setup doesn't install here, and `install::refused_before_running` says why for
+  one, before anything runs: no vendor build for this CPU (Vagrant on Linux arm64, gcloud on
+  Windows on Arm), or apt only on a dnf distribution (Azure CLI, gcloud, VMware's utility). Azure
+  CLI and gcloud now have their own install pages.
+
+### Fixed
+
+- **Docker Desktop starts on Linux.** It had no start step there, so a setup's start of it was
+  refused at once. It now starts as its user's service (`systemctl --user start docker-desktop`).
+- **Docker Desktop's agreement is said on Linux.** A first start that waited for its user to
+  accept Docker's agreement in its window timed out after three minutes on Linux. It is now said
+  as on macOS and Windows.
+- **winget runs on Windows.** Every tool starts inside a job object of its own, and Windows
+  refuses to create an app execution alias such as `winget.exe` that way, so every winget step
+  failed unstarted with "Access is denied". Such a tool is now created suspended, put in its job,
+  then resumed; every other tool is still created inside its job.
+- **Docker Desktop on Linux waits for the kvm group.** Its VM runs on KVM, and it refuses to start
+  (`UserCanAccessDevKVM`) until its user's kvm group applies; a setup offered its start anyway,
+  which failed each time. The group joined since logging in now asks for a new login, and a start
+  whose systemd user manager lacks the group (one started before the account joined it, or a
+  lingering one, which a new login doesn't start again) isn't run: it says to restart, or how to
+  join the group (`docker::StartFailed::KvmGroupMissing`).
+- **Linux Homebrew's folders are searched.** Colima installed through Homebrew on Linux
+  (`/home/linuxbrew/.linuxbrew/bin`, `~/.linuxbrew/bin`) is now found from an app opened from the
+  desktop.
+- **Only an installed engine is offered a start.** Every engine was offered a start once any
+  Docker was installed but not answering; one not installed there now links to its site.
+- **No install is offered that is refused.** Those above are left to their user in a setup's plan,
+  and VMware's plugin is no longer planned after a utility that won't install.
+
 ## [3.0.3] — 2026-12-02
 
 ### Fixed

@@ -302,3 +302,21 @@ async fn docker_desktops_own_cli_answers_while_path_has_none() {
     let linux = FakeProcesses::script().expect("docker info", Reply::missing()).build();
     assert_eq!(daemon_os(&Context::new(Arc::new(linux), host)).await, Err(NoAnswer::NoCli));
 }
+
+/// The engines installed: each with a context, running or not, once; and Docker Desktop, stopped
+/// without a context (Linux's removes it), from its install alone.
+#[test]
+fn the_engines_installed_are_those_with_a_context_and_docker_desktop_from_its_install() {
+    let root = tempfile::tempdir().unwrap();
+    let devices = crate::host::Devices::under(root.path());
+    let status = |engine, running| EngineStatus {
+        engine,
+        context: engine.id().to_owned(),
+        running,
+        current: false,
+    };
+    let engines = [status(Engine::Native, false), status(Engine::Colima, true), status(Engine::Colima, false)];
+    assert_eq!(installed_of(&engines, &devices), [Engine::Native, Engine::Colima]);
+    std::fs::create_dir_all(root.path().join("opt/docker-desktop")).unwrap();
+    assert_eq!(installed_of(&engines, &devices), [Engine::Native, Engine::Colima, Engine::DockerDesktop]);
+}

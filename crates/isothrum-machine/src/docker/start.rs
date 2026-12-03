@@ -1,6 +1,6 @@
 //! Starting an installed engine that doesn't answer ([`crate::setup::Action::StartEngine`]), the
-//! way its user would: its app opened (`open -a`, Docker Desktop's program on Windows), its CLI
-//! run (`colima start`), or Docker Engine's service started as root (`systemctl start docker`,
+//! way its user would: its app opened (`open -a`, Docker Desktop's program on Windows, its user
+//! service on Linux: `systemctl --user start docker-desktop`), its CLI run (`colima start`), or Docker Engine's service started as root (`systemctl start docker`,
 //! through pkexec's prompt or unattended). Then the CLI is pointed at it and its daemon asked
 //! until it answers: Docker Desktop and OrbStack take a while on a first start.
 //!
@@ -19,6 +19,7 @@ use crate::context::Context;
 use crate::host::HostOs;
 use crate::install::Elevation;
 use crate::install::{Step, StepFailed, run_steps, step};
+use crate::providers;
 
 /// How many times a started engine is asked whether it answers, [`START_POLL`] apart: three
 /// minutes in all.
@@ -48,6 +49,9 @@ pub fn start_steps(os: HostOs, engine: Engine, elevation: Elevation) -> Option<V
         (HostOs::Macos, Engine::DockerDesktop) => step("open", &["-a", "Docker"]),
         (HostOs::Macos, Engine::Orbstack) => step("open", &["-a", "OrbStack"]),
         (HostOs::Windows, Engine::DockerDesktop) => step("powershell", &["-NoProfile", "-NonInteractive", "-Command", DOCKER_DESKTOP_WINDOWS]),
+        // Docker Desktop for Linux runs as its user's systemd service, which its app menu entry
+        // starts: no root needed.
+        (HostOs::Linux, Engine::DockerDesktop) => step("systemctl", &["--user", "start", "docker-desktop"]),
         (HostOs::Linux, Engine::Native) => {
             let (program, args) = elevation.as_root("systemctl", &["start".to_owned(), "docker".to_owned()]);
             step(program, &args.iter().map(String::as_str).collect::<Vec<_>>())
@@ -78,6 +82,19 @@ pub enum StartFailed {
     /// finish (its backend never started within [`DESKTOP_BACKEND_GRACE`], or, on Windows, it
     /// wrote no settings by then). It answers once they have.
     WaitingForUser(Engine),
+    /// Docker Desktop on Linux, whose VM runs on KVM, can't open `/dev/kvm`: the systemd user
+    /// manager that starts its service lacks `group`, the one `/dev/kvm` opens through. Starting
+    /// it would fail (`UserCanAccessDevKVM`), so it isn't.
+    KvmGroupMissing {
+        /// The group `/dev/kvm` belongs to.
+        group: String,
+        /// Whether the account is in it already (joined since the manager started): only the
+        /// manager's next start applies it.
+        joined: bool,
+        /// Whether the manager outlives a login (`loginctl enable-linger`): a restart starts it
+        /// again, a new login doesn't.
+        lingers: bool,
+    },
     /// Started, it gave no answer within [`START_TRIES`] asks: why the last one failed.
     NoAnswer {
         /// The engine.
@@ -105,6 +122,24 @@ impl std::fmt::Display for StartFailed {
                 "{} waits for you in its window: accept its agreement or finish its setup there",
                 engine.label()
             ),
+            StartFailed::KvmGroupMissing { group, joined, lingers } => {
+                let then = if *lingers {
+                    "restart the computer (your user session lingers, so signing out doesn't start it again)"
+                } else {
+                    "sign out and back in, or restart the computer"
+                };
+                if *joined {
+                    write!(
+                        f,
+                        "Docker Desktop can't use KVM yet: your account joined the {group} group after your user session started; {then}, then start it again"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "Docker Desktop needs KVM, which only the {group} group may use: add your account to it (sudo usermod -aG {group} $USER), {then}, then start it again"
+                    )
+                }
+            }
             StartFailed::NoAnswer { engine, waited, last } => {
                 write!(f, "{} gave no answer within {} s of its start: {last}", engine.label(), waited.as_secs())
             }
@@ -133,6 +168,9 @@ pub async fn start_engine(cx: &Context, engine: Engine, elevation: Elevation, on
         drop(use_engine(cx, engine).await);
         return Ok(());
     }
+    if let Some(missing) = kvm_group_missing(cx, engine).await {
+        return Err(missing);
+    }
     run_steps(cx, &steps, on_line).await.map_err(StartFailed::Step)?;
     let mut last = String::new();
     for tried in 1..=START_TRIES {
@@ -156,13 +194,27 @@ pub async fn start_engine(cx: &Context, engine: Engine, elevation: Elevation, on
     })
 }
 
-/// How `engine`, opened `waited` ago, waits for its user, when it does: Docker Desktop (macOS,
-/// Windows) whose settings say its agreement isn't accepted, once [`AGREEMENT_GRACE`] is over;
-/// else, once [`DESKTOP_BACKEND_GRACE`] is, Docker Desktop on macOS whose backend hasn't started
-/// (its socket doesn't listen), or on Windows that has written no settings (its first start's
-/// window, which nothing reads on Windows).
+/// Why Docker Desktop on Linux can't open `/dev/kvm` once its user service starts, when it can't
+/// ([`StartFailed::KvmGroupMissing`]): the user manager that starts it lacks the group.
+async fn kvm_group_missing(cx: &Context, engine: Engine) -> Option<StartFailed> {
+    if engine != Engine::DockerDesktop || cx.host.os != HostOs::Linux || !providers::user_manager_lacks_kvm(cx).await {
+        return None;
+    }
+    let group = providers::kvm_group(&cx.host);
+    Some(StartFailed::KvmGroupMissing {
+        joined: providers::account_in(cx, &group).await,
+        lingers: providers::lingers(cx).await,
+        group,
+    })
+}
+
+/// How `engine`, opened `waited` ago, waits for its user, when it does: Docker Desktop (on every
+/// OS) whose settings say its agreement isn't accepted, once [`AGREEMENT_GRACE`] is over; else,
+/// once [`DESKTOP_BACKEND_GRACE`] is, Docker Desktop on macOS whose backend hasn't started (its
+/// socket doesn't listen), or on Windows and Linux that has written no settings (its first
+/// start's window).
 fn waits_for_user(cx: &Context, engine: Engine, waited: Duration) -> Option<StartFailed> {
-    if engine != Engine::DockerDesktop || cx.host.os == HostOs::Linux {
+    if engine != Engine::DockerDesktop {
         return None;
     }
     let accepted = super::agreement_accepted(cx);
@@ -222,6 +274,10 @@ mod tests {
         assert_eq!(started(HostOs::Macos, Engine::DockerDesktop), Some(vec!["$ open -a Docker".to_owned()]));
         assert_eq!(started(HostOs::Macos, Engine::Orbstack), Some(vec!["$ open -a OrbStack".to_owned()]));
         assert_eq!(started(HostOs::Linux, Engine::Colima), Some(vec!["$ colima start".to_owned()]));
+        assert_eq!(
+            started(HostOs::Linux, Engine::DockerDesktop),
+            Some(vec!["$ systemctl --user start docker-desktop".to_owned()])
+        );
         assert_eq!(started(HostOs::Linux, Engine::Native), Some(vec!["$ pkexec systemctl start docker".to_owned()]));
         let windows = started(HostOs::Windows, Engine::DockerDesktop).unwrap();
         assert!(
@@ -335,6 +391,65 @@ mod tests {
         assert_eq!(err, Err(StartFailed::Step(StepFailed::NoPkexec)));
     }
 
+    /// Regression (Debian, a lingering account): Docker Desktop's start failed with
+    /// `UserCanAccessDevKVM` after its user joined the kvm group and signed in again, as the
+    /// lingering user manager that starts its service kept its old groups. It isn't started then,
+    /// and says to restart; a manager with the group starts it.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn docker_desktop_on_linux_isnt_started_by_a_user_manager_without_the_kvm_group() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let root = tempfile::tempdir().unwrap();
+        let kvm = root.path().join("dev/kvm");
+        std::fs::create_dir_all(kvm.parent().unwrap()).unwrap();
+        std::fs::write(&kvm, "").unwrap();
+        std::fs::set_permissions(&kvm, std::fs::Permissions::from_mode(0o660)).unwrap();
+        let gid = std::fs::metadata(&kvm).unwrap().gid();
+        std::fs::create_dir_all(root.path().join("etc")).unwrap();
+        std::fs::write(root.path().join("etc/group"), format!("kvm:x:{gid}:ada\n")).unwrap();
+        let status = root.path().join("proc/4242/status");
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let other = gid + 1;
+        std::fs::write(
+            &status,
+            format!("Name:\tsystemd\nGid:\t{other}\t{other}\t{other}\t{other}\nGroups:\t24 27 {other}\n"),
+        )
+        .unwrap();
+        let fake = Arc::new(FakeProcesses::model(|call| match call.line().as_str() {
+            "systemctl --user show -p MainPID --value" => Reply::ok("4242\n"),
+            "id -un" => Reply::ok("ada\n"),
+            "id -nG ada" => Reply::ok("ada sudo kvm\n"),
+            "loginctl show-user ada -p Linger --value" => Reply::ok("yes\n"),
+            _ => Reply::fail(1, "Cannot connect to the Docker daemon at unix:///home/ada/.docker/desktop/docker.sock"),
+        }));
+        let runner: Arc<dyn isothrum_runner::ProcessRunner> = Arc::<FakeProcesses>::clone(&fake);
+        let cx = Context::new(runner, linux_host(root.path()));
+        let err = start_engine(&cx, Engine::DockerDesktop, Elevation::Prompt, &mut |_| {}).await;
+        let missing = StartFailed::KvmGroupMissing {
+            group: "kvm".into(),
+            joined: true,
+            lingers: true,
+        };
+        assert_eq!(err, Err(missing.clone()));
+        assert!(missing.to_string().contains("restart the computer"), "{missing}");
+        assert!(
+            !fake.calls().iter().any(|c| c.line() == "systemctl --user start docker-desktop"),
+            "not started: it would fail"
+        );
+
+        // The manager has the group: it is started (and, never answering here, waited for).
+        std::fs::write(
+            &status,
+            format!("Name:\tsystemd\nGid:\t{other}\t{other}\t{other}\t{other}\nGroups:\t24 {gid}\n"),
+        )
+        .unwrap();
+        assert!(!providers::user_manager_lacks_kvm(&cx).await);
+        // `/dev/kvm` open to everyone needs no group.
+        std::fs::write(&status, "Groups:\t24\n").unwrap();
+        std::fs::set_permissions(&kvm, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(!providers::user_manager_lacks_kvm(&cx).await);
+    }
+
     /// Docker Desktop on a Mac whose devices are under `root`, its CLI never answering.
     fn desktop_never_answering(root: &std::path::Path) -> (Context, Arc<FakeProcesses>) {
         desktop_never_answering_on(root, HostOs::Macos)
@@ -345,6 +460,7 @@ mod tests {
         let fake = Arc::new(FakeProcesses::model(|call| match call.line().as_str() {
             "open -a Docker" => Reply::ok(""),
             line if line.starts_with("powershell") => Reply::ok(""),
+            "systemctl --user start docker-desktop" => Reply::ok(""),
             line if line.starts_with("docker context ls") => Reply::ok("default\ttrue"),
             _ => Reply::fail(1, "Cannot connect to the Docker daemon at unix:///Users/ada/.docker/run/docker.sock"),
         }));
@@ -372,10 +488,10 @@ mod tests {
 
     /// Docker Desktop installed without `--accept-license` shows Docker's agreement at its first
     /// start: its settings say it isn't accepted, which is said once its window has had time to
-    /// show, on macOS and Windows alike, not as a start that timed out. Accepted, it is waited for.
+    /// show, on macOS, Windows and Linux alike, not as a start that timed out. Accepted, it is waited for.
     #[tokio::test(start_paused = true)]
     async fn docker_desktop_whose_agreement_isnt_accepted_waits_for_its_user_to_accept_it() {
-        for os in [HostOs::Macos, HostOs::Windows] {
+        for os in [HostOs::Macos, HostOs::Windows, HostOs::Linux] {
             let root = tempfile::tempdir().unwrap();
             let (cx, _) = desktop_never_answering_on(root.path(), os);
             let settings = &cx.host.devices.docker_desktop_settings[0];
@@ -387,25 +503,27 @@ mod tests {
             assert!(started.elapsed() < AGREEMENT_GRACE + START_POLL, "{os:?}: {:?}", started.elapsed());
             let said = err.unwrap_err().to_string();
             assert!(said.contains("accept the Docker Subscription Service Agreement in its window"), "{said}");
-            // Accepted in Docker's window: no longer said; on Windows, nothing else to read, it is
-            // waited for in full.
+            // Accepted in Docker's window: no longer said; on Windows and Linux, nothing else to
+            // read, it is waited for in full.
             std::fs::write(settings, r#"{"AutoStart": false, "LicenseTermsVersion": 2}"#).unwrap();
             let after = start_engine(&cx, Engine::DockerDesktop, Elevation::Prompt, &mut |_| {}).await;
             assert!(!matches!(after, Err(StartFailed::AgreementNotAccepted(_))), "{os:?}: {after:?}");
-            if os == HostOs::Windows {
+            if os != HostOs::Macos {
                 assert!(matches!(after, Err(StartFailed::NoAnswer { .. })), "{after:?}");
             }
         }
     }
 
-    /// Docker Desktop on Windows that wrote no settings within its backend's grace waits in its
-    /// first start's window.
+    /// Docker Desktop on Windows or Linux that wrote no settings within its backend's grace waits
+    /// in its first start's window.
     #[tokio::test(start_paused = true)]
-    async fn docker_desktop_on_windows_without_settings_waits_for_its_user() {
-        let root = tempfile::tempdir().unwrap();
-        let (cx, _) = desktop_never_answering_on(root.path(), HostOs::Windows);
-        let err = start_engine(&cx, Engine::DockerDesktop, Elevation::Prompt, &mut |_| {}).await;
-        assert_eq!(err, Err(StartFailed::WaitingForUser(Engine::DockerDesktop)));
+    async fn docker_desktop_on_windows_or_linux_without_settings_waits_for_its_user() {
+        for os in [HostOs::Windows, HostOs::Linux] {
+            let root = tempfile::tempdir().unwrap();
+            let (cx, _) = desktop_never_answering_on(root.path(), os);
+            let err = start_engine(&cx, Engine::DockerDesktop, Elevation::Prompt, &mut |_| {}).await;
+            assert_eq!(err, Err(StartFailed::WaitingForUser(Engine::DockerDesktop)), "{os:?}");
+        }
     }
 
     /// Docker Desktop whose backend listens is starting, not waiting: it is given its whole time.

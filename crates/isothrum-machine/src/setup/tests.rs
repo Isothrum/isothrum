@@ -78,6 +78,7 @@ fn a_restart_for_wsl_ends_the_pass_and_docker_desktop_starts_only_after_it() {
     let mut m = bare(HostOs::Windows, Vec::new());
     m.wsl = Some(WslState::NeedsReboot);
     m.docker.installed = true;
+    m.docker.engines_installed = vec![Engine::DockerDesktop];
     let p = plan_of(&m, &wanted(&[SetupPath::Docker], &[]));
     assert_eq!(steps(&p), named(&[("wsl", "restart")]));
     assert!(p.steps[0].action.ends_pass());
@@ -119,9 +120,19 @@ fn each_engine_says_what_makes_it_the_one_docker_uses() {
     m.docker.installed = true;
     m.docker.denied = true;
     m.docker.engines_running = vec![Engine::Colima];
+    m.docker.engines_installed = vec![Engine::DockerDesktop, Engine::Native, Engine::Colima];
     let o = options(&m, false);
     let actions: Vec<&str> = o.engines.iter().map(|e| e.actions[0].kind()).collect();
     assert_eq!(actions, ["start", "relogin", "use"]);
+    // An engine not found installed isn't offered a start (it would fail): its site instead.
+    m.docker.engines_installed = vec![Engine::Native, Engine::Colima];
+    let desktop = &options(&m, false).engines[0].actions[0];
+    assert_eq!(
+        left_alone(desktop),
+        Some(LeftAlone::LinksOut {
+            url: Some(Engine::DockerDesktop.url().into())
+        })
+    );
     let p = plan(&m, &o, &wanted(&[SetupPath::Docker], &[]));
     assert_eq!(steps(&p), named(&[("docker", "relogin")]));
     m.docker.denied = false;
@@ -225,6 +236,24 @@ fn a_vagrant_plugin_is_installed_only_by_a_plugins_name() {
     for not_a_name in ["--help", "vagrant-../x", "libvirt", &format!("vagrant-{}", "x".repeat(64))] {
         assert!(crate::install::vagrant_plugin(not_a_name).is_none(), "{not_a_name}");
     }
+}
+
+/// Regression: Docker Desktop on Linux runs its VM on KVM and refuses to start
+/// (`UserCanAccessDevKVM`) until the account's kvm group applies; joined since logging in, a
+/// setup offered its start, which failed each time. It asks for the new login now.
+#[test]
+fn docker_desktop_on_linux_waits_for_the_kvm_group_joined_since_logging_in() {
+    let mut m = bare(HostOs::Linux, Vec::new());
+    m.docker.installed = true;
+    m.docker.engines_installed = vec![Engine::DockerDesktop];
+    m.groups_pending = vec!["kvm".into()];
+    let desktop = |machine: &Machine| options(machine, false).engines[0].actions.clone();
+    assert_eq!(desktop(&m), [Action::Relogin]);
+    m.groups_pending = vec!["docker".into()];
+    assert_eq!(desktop(&m), [Action::StartEngine { engine: Engine::DockerDesktop }], "another group");
+    m.groups_pending = vec!["kvm".into()];
+    m.docker.engines_running = vec![Engine::DockerDesktop];
+    assert_eq!(desktop(&m), [Action::UseEngine { engine: Engine::DockerDesktop }], "it runs already");
 }
 
 /// QEMU on Linux uses `/dev/kvm`, whose group an install joins the account to: a setup does

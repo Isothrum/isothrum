@@ -187,6 +187,10 @@ pub struct Options {
     pub hypervisor: Option<Provider>,
     /// The local hypervisors offered here, in the machine check's order.
     pub hypervisors: Vec<HypervisorOption>,
+    /// The tools that run here which a setup doesn't install here (no package manager it
+    /// installs through, no vendor build for this CPU, apt only on a dnf distribution), each its
+    /// user's own install: a UI that installs one on its own (a server's tools) links out instead.
+    pub own_installs: Vec<Dependency>,
 }
 
 impl Options {
@@ -200,6 +204,7 @@ impl Options {
             engines: Vec::new(),
             hypervisor: None,
             hypervisors: Vec::new(),
+            own_installs: Vec::new(),
         }
     }
 }
@@ -264,6 +269,9 @@ pub struct DockerFound {
     pub engine: Option<Engine>,
     /// The engines found running.
     pub engines_running: Vec<Engine>,
+    /// The engines found installed, running or not: those with a Docker context, and Docker
+    /// Desktop wherever its install is found ([`crate::host::Devices::docker_desktop_installs`]).
+    pub engines_installed: Vec<Engine>,
 }
 
 impl DockerFound {
@@ -279,6 +287,7 @@ impl Machine {
     /// for the account `user`.
     #[must_use]
     pub fn of(check: &Check, host: Host, elevation: Elevation, user: Option<String>) -> Machine {
+        let engines_installed = docker::installed_of(&check.engines, &host.devices);
         Machine {
             host,
             packages_installed: check.packages.installed,
@@ -288,6 +297,7 @@ impl Machine {
                 denied: check.daemon.denied(),
                 engine: check.daemon.engine,
                 engines_running: docker::running_of(&check.engines),
+                engines_installed,
             },
             wsl: check.wsl.as_ref().map(|w| w.state),
             providers: check.providers.clone(),
@@ -336,10 +346,18 @@ pub fn cant_run(p: &ProviderStatus) -> bool {
     p.hypervisor == Some(true) && !p.available && p.reason.is_some() && p.needs.is_empty()
 }
 
-/// Installing `dependency` here: its install, or on a Linux distribution without a package
-/// manager a setup installs through, its user's to do.
+/// Whether `dependency` is its user's own install here: on a Linux distribution without a package
+/// manager a setup installs through, and wherever a setup would refuse it before running anything
+/// (no vendor build for this CPU, apt only on a dnf distribution:
+/// [`crate::install::refused_before_running`]).
+fn own_install(m: &Machine, dependency: Dependency) -> bool {
+    (m.host.os == HostOs::Linux && !m.packages_installed) || crate::install::refused_before_running(dependency, &m.host).is_some()
+}
+
+/// Installing `dependency` here: its install, or its user's to do where it is their own install
+/// ([`own_install`]), never an install that fails.
 fn install(m: &Machine, dependency: Dependency) -> Action {
-    if m.host.os == HostOs::Linux && !m.packages_installed {
+    if own_install(m, dependency) {
         return Action::Manual {
             interactions: Vec::new(),
             reason: ManualReason::Distribution,
@@ -368,17 +386,19 @@ fn wsl(m: &Machine) -> Vec<Action> {
 }
 
 /// What makes `engine` the one Docker uses: nothing when it is; switching to it when it runs; a
-/// new login when the daemon refuses this account (Linux's docker group); starting it when Docker
-/// is installed but doesn't answer; installing it when it is the recommended one and there is no
-/// Docker; else its vendor's site.
+/// new login when the daemon refuses this account (Linux's docker group), or when Docker Desktop
+/// on Linux, installed, waits for the group `/dev/kvm` opens through, joined since logging in
+/// (its VM runs on KVM, and a start refuses without it); starting it when Docker is installed but
+/// doesn't answer and it is one found installed; installing it when it is the recommended one and
+/// there is no Docker; else its vendor's site.
 fn engine_actions(m: &Machine, engine: Engine) -> Vec<Action> {
     let action = if m.docker.ready() && m.docker.engine == Some(engine) {
         return Vec::new();
     } else if m.docker.engines_running.contains(&engine) {
         Action::UseEngine { engine }
-    } else if m.docker.denied && engine == Engine::Native {
+    } else if (m.docker.denied && engine == Engine::Native) || desktop_waits_for_kvm_group(m, engine) {
         Action::Relogin
-    } else if m.docker.installed && !m.docker.ready() {
+    } else if m.docker.installed && !m.docker.ready() && m.docker.engines_installed.contains(&engine) {
         Action::StartEngine { engine }
     } else if engine == recommended_engine(m.host.os) && !m.docker.installed {
         install(m, Dependency::Docker)
@@ -389,6 +409,16 @@ fn engine_actions(m: &Machine, engine: Engine) -> Vec<Action> {
         })
     };
     vec![action]
+}
+
+/// Whether `engine` is Docker Desktop on Linux, installed, and this account joined the group
+/// `/dev/kvm` opens through since logging in: Docker Desktop's VM runs on KVM, and it refuses to
+/// start (`UserCanAccessDevKVM`) until a new login applies the group.
+fn desktop_waits_for_kvm_group(m: &Machine, engine: Engine) -> bool {
+    engine == Engine::DockerDesktop
+        && m.host.os == HostOs::Linux
+        && m.docker.engines_installed.contains(&engine)
+        && m.groups_pending.contains(&providers::kvm_group(&m.host))
 }
 
 /// What gets hypervisor `p` here: nothing once it is installed (a new login when the account
@@ -541,6 +571,7 @@ pub fn options(m: &Machine, hyperv_restart: bool) -> Options {
             .collect(),
         hypervisor,
         hypervisors,
+        own_installs: Dependency::ALL.into_iter().filter(|&d| d.runs_on(m.host.os) && own_install(m, d)).collect(),
     }
 }
 
