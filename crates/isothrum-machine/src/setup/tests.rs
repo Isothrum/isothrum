@@ -238,6 +238,24 @@ fn a_vagrant_plugin_is_installed_only_by_a_plugins_name() {
     }
 }
 
+/// Regression: Docker Desktop on Linux runs its VM on KVM and refuses to start
+/// (`UserCanAccessDevKVM`) until the account's kvm group applies; joined since logging in, a
+/// setup offered its start, which failed each time. It asks for the new login now.
+#[test]
+fn docker_desktop_on_linux_waits_for_the_kvm_group_joined_since_logging_in() {
+    let mut m = bare(HostOs::Linux, Vec::new());
+    m.docker.installed = true;
+    m.docker.engines_installed = vec![Engine::DockerDesktop];
+    m.groups_pending = vec!["kvm".into()];
+    let desktop = |machine: &Machine| options(machine, false).engines[0].actions.clone();
+    assert_eq!(desktop(&m), [Action::Relogin]);
+    m.groups_pending = vec!["docker".into()];
+    assert_eq!(desktop(&m), [Action::StartEngine { engine: Engine::DockerDesktop }], "another group");
+    m.groups_pending = vec!["kvm".into()];
+    m.docker.engines_running = vec![Engine::DockerDesktop];
+    assert_eq!(desktop(&m), [Action::UseEngine { engine: Engine::DockerDesktop }], "it runs already");
+}
+
 /// QEMU on Linux uses `/dev/kvm`, whose group an install joins the account to: a setup does
 /// what it can now (Vagrant, the plugin) and asks for the new login last, also where the
 /// hypervisor can't run yet for want of it (no `/dev/kvm` access in this session).

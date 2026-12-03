@@ -19,6 +19,7 @@ use crate::context::Context;
 use crate::host::HostOs;
 use crate::install::Elevation;
 use crate::install::{Step, StepFailed, run_steps, step};
+use crate::providers;
 
 /// How many times a started engine is asked whether it answers, [`START_POLL`] apart: three
 /// minutes in all.
@@ -81,6 +82,19 @@ pub enum StartFailed {
     /// finish (its backend never started within [`DESKTOP_BACKEND_GRACE`], or, on Windows, it
     /// wrote no settings by then). It answers once they have.
     WaitingForUser(Engine),
+    /// Docker Desktop on Linux, whose VM runs on KVM, can't open `/dev/kvm`: the systemd user
+    /// manager that starts its service lacks `group`, the one `/dev/kvm` opens through. Starting
+    /// it would fail (`UserCanAccessDevKVM`), so it isn't.
+    KvmGroupMissing {
+        /// The group `/dev/kvm` belongs to.
+        group: String,
+        /// Whether the account is in it already (joined since the manager started): only the
+        /// manager's next start applies it.
+        joined: bool,
+        /// Whether the manager outlives a login (`loginctl enable-linger`): a restart starts it
+        /// again, a new login doesn't.
+        lingers: bool,
+    },
     /// Started, it gave no answer within [`START_TRIES`] asks: why the last one failed.
     NoAnswer {
         /// The engine.
@@ -108,6 +122,24 @@ impl std::fmt::Display for StartFailed {
                 "{} waits for you in its window: accept its agreement or finish its setup there",
                 engine.label()
             ),
+            StartFailed::KvmGroupMissing { group, joined, lingers } => {
+                let then = if *lingers {
+                    "restart the computer (your user session lingers, so signing out doesn't start it again)"
+                } else {
+                    "sign out and back in, or restart the computer"
+                };
+                if *joined {
+                    write!(
+                        f,
+                        "Docker Desktop can't use KVM yet: your account joined the {group} group after your user session started; {then}, then start it again"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "Docker Desktop needs KVM, which only the {group} group may use: add your account to it (sudo usermod -aG {group} $USER), {then}, then start it again"
+                    )
+                }
+            }
             StartFailed::NoAnswer { engine, waited, last } => {
                 write!(f, "{} gave no answer within {} s of its start: {last}", engine.label(), waited.as_secs())
             }
@@ -136,6 +168,9 @@ pub async fn start_engine(cx: &Context, engine: Engine, elevation: Elevation, on
         drop(use_engine(cx, engine).await);
         return Ok(());
     }
+    if let Some(missing) = kvm_group_missing(cx, engine).await {
+        return Err(missing);
+    }
     run_steps(cx, &steps, on_line).await.map_err(StartFailed::Step)?;
     let mut last = String::new();
     for tried in 1..=START_TRIES {
@@ -156,6 +191,20 @@ pub async fn start_engine(cx: &Context, engine: Engine, elevation: Elevation, on
         engine,
         waited: START_POLL * START_TRIES,
         last,
+    })
+}
+
+/// Why Docker Desktop on Linux can't open `/dev/kvm` once its user service starts, when it can't
+/// ([`StartFailed::KvmGroupMissing`]): the user manager that starts it lacks the group.
+async fn kvm_group_missing(cx: &Context, engine: Engine) -> Option<StartFailed> {
+    if engine != Engine::DockerDesktop || cx.host.os != HostOs::Linux || !providers::user_manager_lacks_kvm(cx).await {
+        return None;
+    }
+    let group = providers::kvm_group(&cx.host);
+    Some(StartFailed::KvmGroupMissing {
+        joined: providers::account_in(cx, &group).await,
+        lingers: providers::lingers(cx).await,
+        group,
     })
 }
 
@@ -340,6 +389,65 @@ mod tests {
             .build();
         let err = start_engine(&cx(HostOs::Linux, fake), Engine::Native, Elevation::Prompt, &mut |_| {}).await;
         assert_eq!(err, Err(StartFailed::Step(StepFailed::NoPkexec)));
+    }
+
+    /// Regression (Debian, a lingering account): Docker Desktop's start failed with
+    /// `UserCanAccessDevKVM` after its user joined the kvm group and signed in again, as the
+    /// lingering user manager that starts its service kept its old groups. It isn't started then,
+    /// and says to restart; a manager with the group starts it.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn docker_desktop_on_linux_isnt_started_by_a_user_manager_without_the_kvm_group() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let root = tempfile::tempdir().unwrap();
+        let kvm = root.path().join("dev/kvm");
+        std::fs::create_dir_all(kvm.parent().unwrap()).unwrap();
+        std::fs::write(&kvm, "").unwrap();
+        std::fs::set_permissions(&kvm, std::fs::Permissions::from_mode(0o660)).unwrap();
+        let gid = std::fs::metadata(&kvm).unwrap().gid();
+        std::fs::create_dir_all(root.path().join("etc")).unwrap();
+        std::fs::write(root.path().join("etc/group"), format!("kvm:x:{gid}:ada\n")).unwrap();
+        let status = root.path().join("proc/4242/status");
+        std::fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let other = gid + 1;
+        std::fs::write(
+            &status,
+            format!("Name:\tsystemd\nGid:\t{other}\t{other}\t{other}\t{other}\nGroups:\t24 27 {other}\n"),
+        )
+        .unwrap();
+        let fake = Arc::new(FakeProcesses::model(|call| match call.line().as_str() {
+            "systemctl --user show -p MainPID --value" => Reply::ok("4242\n"),
+            "id -un" => Reply::ok("ada\n"),
+            "id -nG ada" => Reply::ok("ada sudo kvm\n"),
+            "loginctl show-user ada -p Linger --value" => Reply::ok("yes\n"),
+            _ => Reply::fail(1, "Cannot connect to the Docker daemon at unix:///home/ada/.docker/desktop/docker.sock"),
+        }));
+        let runner: Arc<dyn isothrum_runner::ProcessRunner> = Arc::<FakeProcesses>::clone(&fake);
+        let cx = Context::new(runner, linux_host(root.path()));
+        let err = start_engine(&cx, Engine::DockerDesktop, Elevation::Prompt, &mut |_| {}).await;
+        let missing = StartFailed::KvmGroupMissing {
+            group: "kvm".into(),
+            joined: true,
+            lingers: true,
+        };
+        assert_eq!(err, Err(missing.clone()));
+        assert!(missing.to_string().contains("restart the computer"), "{missing}");
+        assert!(
+            !fake.calls().iter().any(|c| c.line() == "systemctl --user start docker-desktop"),
+            "not started: it would fail"
+        );
+
+        // The manager has the group: it is started (and, never answering here, waited for).
+        std::fs::write(
+            &status,
+            format!("Name:\tsystemd\nGid:\t{other}\t{other}\t{other}\t{other}\nGroups:\t24 {gid}\n"),
+        )
+        .unwrap();
+        assert!(!providers::user_manager_lacks_kvm(&cx).await);
+        // `/dev/kvm` open to everyone needs no group.
+        std::fs::write(&status, "Groups:\t24\n").unwrap();
+        std::fs::set_permissions(&kvm, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(!providers::user_manager_lacks_kvm(&cx).await);
     }
 
     /// Docker Desktop on a Mac whose devices are under `root`, its CLI never answering.
