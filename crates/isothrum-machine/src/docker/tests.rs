@@ -162,6 +162,20 @@ async fn a_context_without_a_telling_name_is_known_by_its_daemon() {
     assert_eq!(brief(&found), [(Engine::DockerDesktop, "default", true, true)]);
 }
 
+/// Regression (Debian 13 with Docker Desktop only): the CLI's `default` context, which no daemon
+/// answers, read as a stopped Docker Engine the Machine page offered to fix. Without Docker
+/// Engine's daemon or unit installed, it is no engine.
+#[tokio::test(start_paused = true)]
+async fn the_clis_default_context_alone_is_no_docker_engine() {
+    let tools = FakeProcesses::script()
+        .expect("docker context ls", Reply::ok("default\tfalse\ndesktop-linux\ttrue\n"))
+        .expect("docker --context desktop-linux info", Reply::ok("Docker Desktop\n"))
+        .expect("docker --context default info", Reply::fail(1, DOWN))
+        .build();
+    let (cx, _tools) = on(HostOs::Linux, tools);
+    assert_eq!(brief(&engines(&cx).await), [(Engine::DockerDesktop, "desktop-linux", true, true)]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn no_docker_cli_lists_no_engine_and_says_so() {
     let tools = FakeProcesses::script().expect("docker", Reply::missing()).build();
@@ -188,6 +202,11 @@ async fn an_empty_docker_info_is_a_daemon_that_doesnt_answer() {
         "{err:?}"
     );
     assert!(!tools.made("docker version").is_empty(), "the reason is asked of docker version");
+    // Docker Engine is installed (its daemon is there): stopped, it is still listed.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("usr/bin")).unwrap();
+    std::fs::write(root.path().join("usr/bin/dockerd"), "").unwrap();
+    let cx = Context::new(Arc::clone(&cx.runner), linux_host(root.path()));
     let found = engines(&cx).await;
     assert_eq!(found.iter().map(|e| (e.engine, e.running)).collect::<Vec<_>>(), [(Engine::Native, false)]);
     // Refused to this account: the same reply tells it apart.
