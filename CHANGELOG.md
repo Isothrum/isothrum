@@ -9,14 +9,14 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
-### Fixed
+## [4.0.0] — 2026-12-02
 
-- **winget runs on Windows.** Every tool starts inside a job object of its own, and Windows
-  refuses to create an app execution alias such as `winget.exe` that way, so every winget step
-  failed unstarted with "Access is denied". Such a tool is now created suspended, put in its job,
-  then resumed; every other tool is still created inside its job.
+### Changed
 
-## [3.1.0] — 2026-12-02
+- **Breaking: `setup::DockerFound` and `setup::Options` each have a new public field**
+  (`engines_installed`, `own_installs`, below). Code that builds either with a struct literal
+  sets the new field: `engines_installed` from `docker::installed_of`, `own_installs` as
+  `setup::options` works it out (`Options::empty()` still gives an empty one).
 
 ### Added
 
@@ -37,6 +37,10 @@ Terraform), usable on any project of those formats.
 - **Docker Desktop's agreement is said on Linux.** A first start that waited for its user to
   accept Docker's agreement in its window timed out after three minutes on Linux. It is now said
   as on macOS and Windows.
+- **winget runs on Windows.** Every tool starts inside a job object of its own, and Windows
+  refuses to create an app execution alias such as `winget.exe` that way, so every winget step
+  failed unstarted with "Access is denied". Such a tool is now created suspended, put in its job,
+  then resumed; every other tool is still created inside its job.
 - **Linux Homebrew's folders are searched.** Colima installed through Homebrew on Linux
   (`/home/linuxbrew/.linuxbrew/bin`, `~/.linuxbrew/bin`) is now found from an app opened from the
   desktop.
