@@ -12,10 +12,10 @@ pub struct ServicePaths {
 }
 
 impl ServicePaths {
-    /// The service files of `home`.
+    /// The service files of `home`, written as a plain path ([`plain`]).
     #[must_use]
     pub fn new(home: impl Into<PathBuf>) -> ServicePaths {
-        ServicePaths { home: home.into() }
+        ServicePaths { home: plain(home.into()) }
     }
 
     /// The home.
@@ -99,4 +99,45 @@ pub fn build_of(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
     let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some(format!("{}-{}", meta.len(), modified.as_nanos()))
+}
+
+/// `path` without the `\\?\` prefix Windows' `canonicalize` gives (`\\?\C:\x` is `C:\x`,
+/// `\\?\UNC\srv\share` is `\\srv\share`): every path of a run is made from the home, and tools
+/// that read them choke on the prefix (PowerShell's `Join-Path`, in Vagrant's Hyper-V scripts:
+/// "the value of argument drive is null"). Kept as it is when it needs the prefix (too long for a
+/// plain path, or a device path), and everywhere but on Windows.
+#[must_use]
+fn plain(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        const MAX_PATH: usize = 260;
+        let Some(text) = path.to_str() else { return path };
+        let simple = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = text.strip_prefix(r"\\?\").filter(|r| r.as_bytes().get(1) == Some(&b':')) {
+            rest.to_owned()
+        } else {
+            return path;
+        };
+        if simple.len() < MAX_PATH { PathBuf::from(simple) } else { path }
+    }
+    #[cfg(not(windows))]
+    path
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_home_reads_as_a_plain_path() {
+        assert_eq!(plain(PathBuf::from(r"\\?\C:\Users\p")), PathBuf::from(r"C:\Users\p"));
+        assert_eq!(plain(PathBuf::from(r"\\?\UNC\srv\share\h")), PathBuf::from(r"\\srv\share\h"));
+        assert_eq!(plain(PathBuf::from(r"C:\Users\p")), PathBuf::from(r"C:\Users\p"));
+        // A device path, and one too long without the prefix, keep it.
+        assert_eq!(plain(PathBuf::from(r"\\?\Volume{1}\h")), PathBuf::from(r"\\?\Volume{1}\h"));
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        assert_eq!(plain(PathBuf::from(&long)), PathBuf::from(&long));
+        assert_eq!(ServicePaths::new(r"\\?\C:\h").home(), Path::new(r"C:\h"));
+    }
 }
