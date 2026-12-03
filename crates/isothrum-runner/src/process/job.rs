@@ -6,6 +6,14 @@
 //! job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`), so there is no moment it is outside it, and the job
 //! ends the tool's whole tree when its last handle closes (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`):
 //! a tool cut short, and every tool of a process that dies however it dies, end with their trees.
+//!
+//! The one exception: Windows refuses (`ERROR_ACCESS_DENIED`) to create an app execution alias
+//! in a job, such as `winget.exe`, a 0-byte placeholder in `WindowsApps` for a packaged app. Such
+//! a tool alone is created the old way, suspended and outside any job, then put in a job of its
+//! own in the very next call and only then resumed (a new job: the one the refused start named
+//! refuses the alias from then on); one that can't be put in its job is ended before it ran.
+//! Its window outside a job is those two calls: this process dying between them, and only then,
+//! leaves it suspended in no job. Every other tool keeps the guarantee above.
 //! A tool that exited on its own leaves what it started alone: the limit is cleared before the
 //! job is closed. The tool inherits its own three standard handles only
 //! (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), never another handle of this process.
@@ -27,15 +35,18 @@ use std::sync::Arc;
 
 use process_wrap::tokio::ChildWrapper;
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
-use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, STILL_ACTIVE, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, STILL_ACTIVE, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows::Win32::System::JobObjects::{
-    CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
-    TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-    PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -54,14 +65,13 @@ pub(super) fn spawn(mut launch: Launch) -> io::Result<Box<dyn ChildWrapper>> {
     let (stdout, stdout_end) = std::io::pipe()?;
     let (stderr, stderr_end) = std::io::pipe()?;
     let ends: [OwnedHandle; 3] = [stdin, stdout_end.into(), stderr_end.into()];
-    let job = Job::new()?;
-    let created = create(&program, &launch, &vars, &job, &ends)?;
+    let created = create(&program, &launch, &vars, &ends)?;
     // The tool holds its own ends now: this process's copies go, so its output ends with it.
     drop(ends);
     Ok(Box::new(JobChild {
         pid: created.pid,
         process: Arc::new(created.process),
-        job,
+        job: created.job,
         stdout: Some(ChildStdout::from_std(std::process::ChildStdout::from(OwnedHandle::from(stdout)))?),
         stderr: Some(ChildStderr::from_std(std::process::ChildStderr::from(OwnedHandle::from(stderr)))?),
         stdin: None,
@@ -69,10 +79,11 @@ pub(super) fn spawn(mut launch: Launch) -> io::Result<Box<dyn ChildWrapper>> {
     }))
 }
 
-/// A process created: its id and handle.
+/// A process created: its id, its handle and its job.
 struct Created {
     pid: u32,
     process: OwnedHandle,
+    job: Job,
 }
 
 /// `s` as a NUL-terminated UTF-16 string.
@@ -96,58 +107,128 @@ fn block(vars: &[(OsString, OsString)]) -> Vec<u16> {
     out
 }
 
-/// Creates the tool `program` of `launch` in `job`, `ends` (its stdin, stdout and stderr) the only
-/// handles it inherits.
-fn create(program: &std::path::Path, launch: &Launch, vars: &[(OsString, OsString)], job: &Job, ends: &[OwnedHandle; 3]) -> io::Result<Created> {
+/// Creates the tool `program` of `launch` in a new job, `ends` (its stdin, stdout and stderr) the
+/// only handles it inherits. Created in its job; an app execution alias Windows won't create that
+/// way is created suspended, then put in a job and resumed (the module docs).
+fn create(program: &std::path::Path, launch: &Launch, vars: &[(OsString, OsString)], ends: &[OwnedHandle; 3]) -> io::Result<Created> {
     for end in ends {
         inheritable(end)?;
     }
-    let application = wide(program.as_os_str());
-    let mut line = wide(OsStr::new(&win_command::command_line(&program.to_string_lossy(), &launch.args)));
-    let environment = block(vars);
-    let cwd = launch.cwd.as_deref().map(|d| wide(d.as_os_str()));
-    let jobs = [raw(&job.0)];
-    let inherited = ends.each_ref().map(raw);
-    let mut attributes = Attributes::new(2)?;
-    attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
-    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
-    let mut startup = STARTUPINFOEXW::default();
-    startup.StartupInfo.cb = u32::try_from(std::mem::size_of::<STARTUPINFOEXW>()).map_err(io::Error::other)?;
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    let [stdin, stdout, stderr] = inherited;
-    startup.StartupInfo.hStdInput = stdin;
-    startup.StartupInfo.hStdOutput = stdout;
-    startup.StartupInfo.hStdError = stderr;
-    startup.lpAttributeList = attributes.list();
-    let mut info = PROCESS_INFORMATION::default();
-    let flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
-    let cwd_ptr = cwd.as_ref().map_or_else(PCWSTR::null, |d| PCWSTR(d.as_ptr()));
-    #[expect(unsafe_code, reason = "CreateProcessW: the call that creates the tool in its job")]
-    // SAFETY: every pointer is to a buffer alive for the call (`application`, `line`, which the
-    // call may write to, `environment`, `cwd`, `startup` and its attribute list, which `jobs` and
-    // `inherited` back); the handles in them are open, owned by `job` and `ends`. On success
-    // `info` holds two handles the call opened for this process, owned below.
-    let created = unsafe {
-        CreateProcessW(
-            PCWSTR(application.as_ptr()),
-            Some(PWSTR(line.as_mut_ptr())),
-            None,
-            None,
-            true,
-            flags,
-            Some(environment.as_ptr().cast::<c_void>()),
-            cwd_ptr,
-            &raw const startup.StartupInfo,
-            &raw mut info,
-        )
+    let start = Start {
+        application: wide(program.as_os_str()),
+        line: wide(OsStr::new(&win_command::command_line(&program.to_string_lossy(), &launch.args))),
+        environment: block(vars),
+        cwd: launch.cwd.as_deref().map(|d| wide(d.as_os_str())),
+        inherited: ends.each_ref().map(raw),
     };
-    created?;
-    let thread = own(info.hThread);
-    drop(thread);
+    let flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+    let job = Job::new()?;
+    let info = match start.call(Some(&job), flags) {
+        Ok(info) => info,
+        Err(e) if denied(&e) => return create_then_assign(&start, flags),
+        Err(e) => return Err(e),
+    };
+    drop(own(info.hThread));
     Ok(Created {
         pid: info.dwProcessId,
         process: own(info.hProcess),
+        job,
     })
+}
+
+/// The fallback for a tool Windows refuses to create in a job (`ERROR_ACCESS_DENIED`): an app
+/// execution alias such as `winget.exe`, a placeholder for a packaged app. Created suspended,
+/// outside any job, then put in a new job at once and only then resumed (the job the refused
+/// start named refuses the alias from then on); a tool that can't be put in its job is ended
+/// before it ran. A tool really denied is denied again, and that is the error.
+fn create_then_assign(start: &Start, flags: PROCESS_CREATION_FLAGS) -> io::Result<Created> {
+    let job = Job::new()?;
+    let info = start.call(None, flags | CREATE_SUSPENDED)?;
+    let process = own(info.hProcess);
+    let thread = own(info.hThread);
+    if let Err(e) = job.assign(&process) {
+        #[expect(unsafe_code, reason = "TerminateProcess on the suspended tool owned here")]
+        // SAFETY: `process` is open, with every right: its creator's handle.
+        let ended = unsafe { TerminateProcess(raw(&process), 1) };
+        if let Err(end) = ended {
+            tracing::warn!(pid = info.dwProcessId, error = %end, "a tool that couldn't be put in its job couldn't be ended: it is left suspended");
+        }
+        return Err(e);
+    }
+    #[expect(unsafe_code, reason = "ResumeThread on the suspended tool's thread owned here")]
+    // SAFETY: `thread` is open, with every right: its creator's handle.
+    let resumed = unsafe { ResumeThread(raw(&thread)) };
+    if resumed == u32::MAX {
+        // In its job now: the caller's error drops the job, which ends it.
+        return Err(io::Error::last_os_error());
+    }
+    tracing::debug!(pid = info.dwProcessId, "an app execution alias was started suspended, then put in its job");
+    Ok(Created {
+        pid: info.dwProcessId,
+        process,
+        job,
+    })
+}
+
+/// Whether `e`, `CreateProcessW`'s error, is access denied (as the HRESULT it carries).
+fn denied(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(ERROR_ACCESS_DENIED.to_hresult().0)
+}
+
+/// What `CreateProcessW` is given for a tool, kept for a second call.
+struct Start {
+    application: Vec<u16>,
+    line: Vec<u16>,
+    environment: Vec<u16>,
+    cwd: Option<Vec<u16>>,
+    /// Its stdin, stdout and stderr, the only handles it inherits.
+    inherited: [HANDLE; 3],
+}
+
+impl Start {
+    /// Creates the tool with `flags`, in `job` when there is one: the two handles the call opened.
+    fn call(&self, job: Option<&Job>, flags: PROCESS_CREATION_FLAGS) -> io::Result<PROCESS_INFORMATION> {
+        let jobs = job.map(|job| [raw(&job.0)]);
+        let mut attributes = Attributes::new(if jobs.is_some() { 2 } else { 1 })?;
+        if let Some(jobs) = &jobs {
+            attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs)?;
+        }
+        attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self.inherited)?;
+        let mut startup = STARTUPINFOEXW::default();
+        startup.StartupInfo.cb = u32::try_from(std::mem::size_of::<STARTUPINFOEXW>()).map_err(io::Error::other)?;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        let [stdin, stdout, stderr] = self.inherited;
+        startup.StartupInfo.hStdInput = stdin;
+        startup.StartupInfo.hStdOutput = stdout;
+        startup.StartupInfo.hStdError = stderr;
+        startup.lpAttributeList = attributes.list();
+        // The call may write to the command line: its own copy.
+        let mut line = self.line.clone();
+        let mut info = PROCESS_INFORMATION::default();
+        let cwd = self.cwd.as_ref().map_or_else(PCWSTR::null, |d| PCWSTR(d.as_ptr()));
+        #[expect(unsafe_code, reason = "CreateProcessW: the call that creates the tool")]
+        // SAFETY: every pointer is to a buffer alive for the call (`application`, `line`, which the
+        // call may write to, `environment`, `cwd`, `startup` and its attribute list, which `jobs`
+        // and `inherited` back); the handles in them are open, owned by the job and the caller's
+        // ends. On success `info` holds two handles the call opened for this process, which the
+        // caller owns.
+        let created = unsafe {
+            CreateProcessW(
+                PCWSTR(self.application.as_ptr()),
+                Some(PWSTR(line.as_mut_ptr())),
+                None,
+                None,
+                true,
+                flags,
+                Some(self.environment.as_ptr().cast::<c_void>()),
+                cwd,
+                &raw const startup.StartupInfo,
+                &raw mut info,
+            )
+        };
+        created?;
+        Ok(info)
+    }
 }
 
 /// Whether a process has `pid` and hasn't exited. `OpenProcess` refuses a pid no process has
@@ -266,6 +347,14 @@ impl Job {
         // during the call only; the job handle is open.
         let set = unsafe { SetInformationJobObject(raw(&self.0), JobObjectExtendedLimitInformation, (&raw const info).cast(), size) };
         set.map_err(io::Error::from)
+    }
+
+    /// Puts `process`, created suspended outside any job, in the job.
+    fn assign(&self, process: &OwnedHandle) -> io::Result<()> {
+        #[expect(unsafe_code, reason = "AssignProcessToJobObject on the job and a process owned here")]
+        // SAFETY: both handles are open and owned here.
+        let assigned = unsafe { AssignProcessToJobObject(raw(&self.0), raw(process)) };
+        assigned.map_err(io::Error::from)
     }
 
     /// Ends every process in the job.

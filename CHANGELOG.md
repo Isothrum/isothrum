@@ -37,6 +37,10 @@ Terraform), usable on any project of those formats.
 - **Docker Desktop's agreement is said on Linux.** A first start that waited for its user to
   accept Docker's agreement in its window timed out after three minutes on Linux. It is now said
   as on macOS and Windows.
+- **winget runs on Windows.** Every tool starts inside a job object of its own, and Windows
+  refuses to create an app execution alias such as `winget.exe` that way, so every winget step
+  failed unstarted with "Access is denied". Such a tool is now created suspended, put in its job,
+  then resumed; every other tool is still created inside its job.
 - **Linux Homebrew's folders are searched.** Colima installed through Homebrew on Linux
   (`/home/linuxbrew/.linuxbrew/bin`, `~/.linuxbrew/bin`) is now found from an app opened from the
   desktop.
