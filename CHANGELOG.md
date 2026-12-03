@@ -9,7 +9,14 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
-## [3.1.0] — 2026-12-02
+## [4.0.0] — 2026-12-02
+
+### Changed
+
+- **Breaking: `setup::DockerFound` and `setup::Options` each have a new public field**
+  (`engines_installed`, `own_installs`, below). Code that builds either with a struct literal
+  sets the new field: `engines_installed` from `docker::installed_of`, `own_installs` as
+  `setup::options` works it out (`Options::empty()` still gives an empty one).
 
 ### Added
 
