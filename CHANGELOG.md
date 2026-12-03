@@ -9,6 +9,13 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- **winget runs on Windows.** Every tool starts inside a job object of its own, and Windows
+  refuses to create an app execution alias such as `winget.exe` that way, so every winget step
+  failed unstarted with "Access is denied". Such a tool is now created suspended, put in its job,
+  then resumed; every other tool is still created inside its job.
+
 ## [3.1.0] — 2026-12-02
 
 ### Added
