@@ -9,6 +9,15 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A machine's screen opens while another process holds a machine of the run.** When Vagrant's
+  lock refused the status read for one machine (another Vagrant process acting on it, a status
+  poll of the app embedding Isothrum), the read named only that machine, busy, and
+  `graphical_console` or `native_console` for any other machine failed with `machine_unknown`
+  ("run ... has no machine ..."). The run's other machines stand as last read, as `status` says
+  them.
+
 ## [4.0.0] — 2026-12-02
 
 ### Changed

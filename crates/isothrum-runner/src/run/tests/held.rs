@@ -132,6 +132,31 @@ async fn a_machine_another_vagrant_process_holds_reads_busy_and_its_screen_says_
     isothrum_test_support::assert_every!(states(&after).into_values(), |s: &MachineState| *s != MachineState::Busy);
 }
 
+/// Vagrant's lock refused the read for one machine: the run's others stand as last read, so
+/// asking for one of their screens never says the run lacks it (a Hyper-V lab whose app polled
+/// its status as the player opened a VM in Hyper-V Manager was told "has no machine").
+#[tokio::test(start_paused = true)]
+async fn a_machine_another_process_holds_leaves_the_others_screens_to_ask() {
+    let (stack, _fake, _root, project, runner) = stack();
+    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+    let run = runner.open(&project, None).expect("opened");
+    run.up(&opts, &Recorder::new()).await.expect("up");
+    run.attach("toolbox", &opts, &Recorder::new()).await.expect("attached");
+    run.status_with(&opts).await.expect("read live once");
+    stack.lock().unwrap_or_else(PoisonError::into_inner).held_by_another = Some("web");
+
+    for asked in [
+        run.native_console("toolbox", &opts).await.err(),
+        run.graphical_console("toolbox", &opts).await.err(),
+    ] {
+        assert!(asked.as_ref().is_none_or(|e| e.code() != ErrorCode::MachineUnknown), "{asked:?}");
+    }
+    let held = run.graphical_console("web", &opts).await.expect_err("busy");
+    assert_eq!(held.code(), ErrorCode::NoConsole, "{held}");
+    let missing = run.native_console("nope", &opts).await.expect_err("no such machine");
+    assert_eq!(missing.code(), ErrorCode::MachineUnknown, "{missing}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_held_status_after_a_down_shows_none_of_the_machines_that_went() {
     let (stack, fake, root, project, runner) = stack();

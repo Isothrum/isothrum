@@ -116,13 +116,22 @@ impl Running<'_> {
             return Ok(());
         }
         let (seen, _) = self.driver.observe(cx).await?;
-        let Some(found) = seen.machines.iter().find(|m| m.name == machine) else {
-            return Err(crate::error::Error::MachineUnknown {
-                run: self.name.to_string(),
-                machine: machine.to_owned(),
-            });
+        let state = match seen.machines.iter().find(|m| m.name == machine) {
+            Some(found) => found.state.clone(),
+            // A read another process's locks refused names only the machines it holds, busy: the
+            // run's others stand as last read (as its status says them), not as machines it lacks.
+            None if seen.machines.iter().any(|m| m.state == MachineState::Busy) => self
+                .runner
+                .store
+                .db()
+                .read(|tx| tx.run(&self.name))?
+                .and_then(|r| r.observed)
+                .and_then(|last| last.machines.into_iter().find(|m| m.name == machine))
+                .map(|m| m.state)
+                .ok_or_else(|| unknown(&self.name, machine))?,
+            None => return Err(unknown(&self.name, machine)),
         };
-        match &found.state {
+        match &state {
             MachineState::Busy => Err(no_console(
                 machine,
                 "another process is acting on it (starting or provisioning it): its screen can be shown once that is done",
@@ -130,5 +139,13 @@ impl Running<'_> {
             s if s.runs() => Ok(()),
             s => Err(no_console(machine, format!("it isn't running ({s})"))),
         }
+    }
+}
+
+/// `machine_unknown`: run `run` has no machine `machine`.
+fn unknown(run: &crate::RunName, machine: &str) -> crate::error::Error {
+    crate::error::Error::MachineUnknown {
+        run: run.to_string(),
+        machine: machine.to_owned(),
     }
 }
