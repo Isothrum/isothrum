@@ -191,7 +191,7 @@ Address         Port        Address         Port
     /// can't list forwarded ports), so the app offered the VM's own address instead of
     /// 127.0.0.1:8080, where Isoloom relays its port 80.
     #[test]
-    fn a_hyperv_vms_ports_are_the_port_proxys_relays_to_its_addresses() {
+    fn a_hyperv_vms_ports_are_the_port_proxy_relays_to_its_addresses() {
         let lines: Vec<String> = SAID.lines().map(str::to_owned).collect();
         let found = hyperv_relays(&lines);
         let web: Vec<(u16, u16)> = found
