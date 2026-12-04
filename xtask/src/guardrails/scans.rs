@@ -88,11 +88,21 @@ const NOT_TOOL_OUTPUT: [(&str, &str); 12] = [
 
 /// The scripts a shell's or an ssh's `-c` may run besides the shell scripts' module's, by file
 /// and the expression passed.
-const SCRIPTS: [(&str, &str, &str); 6] = [
+const SCRIPTS: [(&str, &str, &str); 8] = [
     (
         "crates/isothrum-machine/src/install/macos.rs",
         "script",
         "a macOS install's own script: Homebrew's update then QEMU, Homebrew's path single-quoted",
+    ),
+    (
+        "crates/isothrum-machine/src/install/macos.rs",
+        "&users",
+        "a MacPorts install's user half: macOS's administrator prompt, its root half (MacPorts' fixed path, a fixed port name) an argument",
+    ),
+    (
+        "crates/isothrum-machine/src/install/macos.rs",
+        "&download",
+        "VirtualBox's installer image downloaded for its removal: Oracle's fixed HTTPS addresses, a path refused if it holds a quote",
     ),
     (
         "crates/isothrum-machine/src/install/mac_image.rs",

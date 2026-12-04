@@ -11,6 +11,14 @@ Terraform), usable on any project of those formats.
 
 ### Added
 
+- **MacPorts as a Mac's package manager.** Homebrew has no bottles for Intel Macs any more (its
+  Tier 3), so every formula builds from source there. A Mac with MacPorts (`/opt/local/bin/port`)
+  now installs QEMU, Terraform, the Azure CLI and the Google Cloud CLI from its ports, as root
+  through macOS's administrator prompt, and Docker Desktop, Vagrant, VirtualBox and UTM from
+  their vendors' latest release for its CPU (signatures checked as before). An Intel Mac with
+  both uses MacPorts, Apple silicon Homebrew; `Packages::MacPorts`, `Packages::version_args` and
+  `host::usual_packages_on` (MacPorts on an Intel Mac) are new.
+
 - **A Hyper-V VM's published ports are in its status.** Vagrant's Hyper-V provider can't list
   forwarded ports, so `published` stayed empty though Windows' port proxy relays each one from
   127.0.0.1 (Isoloom sets the relays): the relays to a VM's addresses, as Hyper-V gives them, are
