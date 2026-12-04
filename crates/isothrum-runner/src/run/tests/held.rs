@@ -192,8 +192,8 @@ async fn a_held_status_after_a_down_shows_none_of_the_machines_that_went() {
     assert_eq!(read.machines, [], "nothing of the run that went");
 }
 
-/// Regression: the app polled a Hyper-V lab's status from two places at once (its page, its
-/// attack box card), and each `vagrant status` met the other's lock: a running machine read as
+/// Regression: an application polled a Hyper-V run's status from two places at once (two of its
+/// views), and each `vagrant status` met the other's lock: a running machine read as
 /// busy, its screen refused (a Hyper-V read outlasts the patience a refused read gets). A runner
 /// reads a run one read at a time.
 #[tokio::test(start_paused = true)]
