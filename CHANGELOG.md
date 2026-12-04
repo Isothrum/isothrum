@@ -25,7 +25,7 @@ Terraform), usable on any project of those formats.
   stands as last read for its screen: one that ran is asked of its hypervisor, which shows it
   whatever acts on it.
 - **A member of Hyper-V Administrators is no longer asked for an administrator at every
-  operation.** A runner started from Git Bash (or with Git's `usrin` on its search path) ran
+  operation.** A runner started from Git Bash (or with Git's `usr\bin` on its search path) ran
   Git's GNU `whoami`, which refuses `/groups`: the account's Hyper-V rights read as unknown, and
   every Hyper-V operation opened its elevated session, one UAC prompt each. Windows' own
   `whoami` and `icacls` are started from `%SystemRoot%\System32`.
