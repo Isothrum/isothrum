@@ -191,8 +191,15 @@ impl SystemProcesses {
             env.extend(shim::ENGINE_OVERRIDES.iter().map(|var| ((*var).into(), None)));
         }
         let (program, args) = wrapped(spec);
+        let program = if cfg!(windows) {
+            shim::system_tool(program, std::env::var_os("SystemRoot").as_deref())
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            program.to_owned()
+        };
         Ok(Launch {
-            program: program.to_owned(),
+            program,
             args: args.into_iter().map(str::to_owned).collect(),
             env,
             cwd: spec.cwd.clone(),
