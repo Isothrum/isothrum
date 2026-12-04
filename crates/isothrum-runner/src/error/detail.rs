@@ -232,6 +232,19 @@ pub enum Detail {
         /// The server, when known.
         server: Option<String>,
     },
+    /// The Proxmox VE node hasn't the memory free for the VMs a step would make.
+    ServerFull {
+        /// The server, when known.
+        server: Option<String>,
+        /// The node.
+        node: String,
+        /// The VMs the step would make there.
+        machines: Vec<String>,
+        /// What they need, in MB.
+        needed_mb: u64,
+        /// What the node has free for them, in MB.
+        free_mb: u64,
+    },
     /// A file or folder couldn't be read or written.
     Io {
         /// The path.
@@ -326,6 +339,20 @@ impl Error {
             },
             Error::NoConsole { machine, .. } => Detail::NoConsole { machine: machine.clone() },
             Error::ServerAuthFailed { server, .. } => Detail::ServerAuthFailed { server: server.clone() },
+            Error::ServerFull {
+                server,
+                node,
+                machines,
+                needed_mb,
+                free_mb,
+                ..
+            } => Detail::ServerFull {
+                server: server.clone(),
+                node: node.clone(),
+                machines: machines.clone(),
+                needed_mb: *needed_mb,
+                free_mb: *free_mb,
+            },
             Error::Io { path, action, .. } => Detail::Io {
                 path: path.clone(),
                 action: (*action).to_owned(),

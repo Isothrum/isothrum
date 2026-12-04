@@ -323,6 +323,27 @@ pub enum Error {
         /// What the server or its tool said (secrets masked).
         reason: String,
     },
+    /// The Proxmox VE node the run's VMs go on hasn't the memory free for the ones the step would
+    /// make: refused before Terraform makes any, as the node's kernel would otherwise kill one
+    /// (the largest) once their guests use it.
+    #[error(
+        "step `{step}`: Proxmox VE node `{node}` has {free_mb} MB of memory free, and the VMs this step makes ({}) need {needed_mb} MB with QEMU's own share: free memory on the node (stop a run or a VM there) or give it more, then retry",
+        .machines.join(", ")
+    )]
+    ServerFull {
+        /// The step (`up`).
+        step: String,
+        /// The server, as the run's params name it (its API's host), when they do.
+        server: Option<String>,
+        /// The node.
+        node: String,
+        /// The VMs the step would make there.
+        machines: Vec<String>,
+        /// What they need, their guests' memory and QEMU's share, in MB.
+        needed_mb: u64,
+        /// What the node has free for them, in MB.
+        free_mb: u64,
+    },
     /// A file of the runner's own is there but isn't what it wrote (not JSON, or another
     /// version's shape): told apart from a file that can't be read, which is the OS's to explain.
     #[error("{} holds no {what} this runner reads: {source}", path.display())]
@@ -381,7 +402,8 @@ impl Error {
             | Error::Timeout { step, .. }
             | Error::DownloadStalled { step, .. }
             | Error::DownloadFailed { step, .. }
-            | Error::ServerAuthFailed { step, .. } => Some(step),
+            | Error::ServerAuthFailed { step, .. }
+            | Error::ServerFull { step, .. } => Some(step),
             _ => None,
         }
     }
@@ -432,6 +454,7 @@ impl Error {
             Error::Adopt { .. } => ErrorCode::AdoptRefused,
             Error::NoConsole { .. } => ErrorCode::NoConsole,
             Error::ServerAuthFailed { .. } => ErrorCode::ServerAuthFailed,
+            Error::ServerFull { .. } => ErrorCode::ServerFull,
             Error::Store { code, .. } => *code,
             Error::IllegalTransition(_) => ErrorCode::IllegalTransition,
             Error::StateConflict { .. } => ErrorCode::StateConflict,
