@@ -133,8 +133,8 @@ async fn a_machine_another_vagrant_process_holds_reads_busy_and_its_screen_says_
 }
 
 /// Vagrant's lock refused the read for one machine: the run's others stand as last read, so
-/// asking for one of their screens never says the run lacks it (a Hyper-V lab whose app polled
-/// its status as the player opened a VM in Hyper-V Manager was told "has no machine").
+/// asking for one of their screens never says the run lacks it (a Hyper-V run whose app polled
+/// its status as the user opened a VM in Hyper-V Manager was told "has no machine").
 #[tokio::test(start_paused = true)]
 async fn a_machine_another_process_holds_leaves_the_others_screens_to_ask() {
     let (stack, _fake, _root, project, runner) = stack();
