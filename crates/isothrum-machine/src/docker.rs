@@ -177,16 +177,22 @@ fn bundled_cli(cx: &Context) -> Option<String> {
 }
 
 /// What `docker args` printed when it exited 0, else why the daemon gave no answer. With no
-/// `docker` on `PATH`, Docker Desktop's own CLI is asked, where it is ([`bundled_cli`]).
+/// `docker` on `PATH`, Docker Desktop's own CLI is asked, where it is ([`bundled_cli`]). A call
+/// that runs out of time is made once more: the first call of a cold CLI and daemon (a Windows
+/// Server's Docker Engine just after boot) can take longer than a probe, and warms them for the
+/// next.
 async fn ask(cx: &Context, limit: Duration, spec: &ProcessSpec) -> Result<String, NoAnswer> {
     let missing = |answer: &Result<Captured, Unanswered>| matches!(answer, Err(Unanswered::NotStarted(isothrum_runner::ProcessError::Missing { .. })));
-    let mut answer = cx.probe_within(limit, spec).await;
+    let mut spec = spec.clone();
+    let mut answer = cx.probe_within(limit, &spec).await;
     if missing(&answer)
         && let Some(cli) = bundled_cli(cx)
     {
-        let mut bundled = spec.clone();
-        bundled.program = cli;
-        answer = cx.probe_within(limit, &bundled).await;
+        spec.program = cli;
+        answer = cx.probe_within(limit, &spec).await;
+    }
+    if matches!(answer, Err(Unanswered::TimedOut(_))) {
+        answer = cx.probe_within(limit, &spec).await;
     }
     match answer {
         Ok(captured) => captured.output().map_err(|failed| failure(&captured, failed.reason)),
@@ -315,7 +321,7 @@ fn contexts_from(listing: &str) -> Vec<(String, bool)> {
 /// [`daemon_os`]): a stopped engine fails fast, and one waking up (Docker Desktop's Resource
 /// Saver, a cold CLI on Windows) answers within it. A context that answers names its engine from the daemon's operating system
 /// too, so `default` on a Mac reads as the desktop app behind it; one that doesn't is known by its
-/// name alone. Two contexts to one engine keep the first (the current one first of all). None
+/// name alone (Linux's `default` only with Docker Engine installed). Two contexts to one engine keep the first (the current one first of all). None
 /// when the contexts can't be listed (no Docker CLI).
 pub async fn engines(cx: &Context) -> Vec<EngineStatus> {
     let mut listed = contexts(cx).await.unwrap_or_default();
@@ -327,6 +333,9 @@ pub async fn engines(cx: &Context) -> Vec<EngineStatus> {
         let engine = match &answer {
             Some(daemon_os) => engine_named(daemon_os, &name),
             None => match context_engine(&name, cx.host.os) {
+                // Linux's `default` context is the CLI's own: a Docker Engine only once one is
+                // installed (the CLI alone lists it too).
+                Some(Engine::Native) if !cx.host.devices.docker_engine_installs.iter().any(|p| p.exists()) => continue,
                 Some(engine) => engine,
                 None => continue,
             },
@@ -347,6 +356,22 @@ pub async fn engines(cx: &Context) -> Vec<EngineStatus> {
 #[must_use]
 pub fn running_of(engines: &[EngineStatus]) -> Vec<Engine> {
     engines.iter().filter(|e| e.running).map(|e| e.engine).collect()
+}
+
+/// The engines installed here, running or not: each with a Docker context among `engines`, and
+/// Docker Desktop when one of its install's files is in `devices`.
+#[must_use]
+pub fn installed_of(engines: &[EngineStatus], devices: &crate::host::Devices) -> Vec<Engine> {
+    let mut found: Vec<Engine> = Vec::new();
+    for engine in engines.iter().map(|e| e.engine) {
+        if !found.contains(&engine) {
+            found.push(engine);
+        }
+    }
+    if !found.contains(&Engine::DockerDesktop) && devices.docker_desktop_installs.iter().any(|p| p.exists()) {
+        found.push(Engine::DockerDesktop);
+    }
+    found
 }
 
 /// Why an engine's context couldn't be found or used.

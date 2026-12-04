@@ -354,14 +354,38 @@ fn wsl_1_without_the_platform_is_missing_wsl_2() {
         ..win10_inbox_ready()
     };
     assert_eq!(classify(&wsl1), Missing);
-    // Unless the platform is being turned on.
+    // A restart pending for something else (an update) doesn't turn the platform on: no restart
+    // is asked for, "Turn on WSL 2" is.
     assert_eq!(
         classify(&Probes {
             reboot_pending: Some(true),
             ..wsl1
         }),
+        Missing
+    );
+    // The caller's own install this boot is what the restart finishes, whatever the platform reads.
+    assert_eq!(
+        classify(&Probes {
+            reboot_pending: Some(true),
+            installed_this_boot: true,
+            ..wsl1
+        }),
         NeedsReboot
     );
+}
+
+#[test]
+fn a_store_wsl_without_the_platform_and_an_updates_restart_pending_is_missing() {
+    // Docker Desktop's "Virtual Machine Platform is not enabled": the Store WSL is installed, the
+    // platform reads off, and Windows waits for an update's restart.
+    let store_without_platform = Probes {
+        version: Run::Ok,
+        wsl_service: Some(true),
+        reboot_pending: Some(true),
+        renames_pending: Some(true),
+        ..win11_without_wsl()
+    };
+    assert_eq!(classify(&store_without_platform), Missing);
 }
 
 #[test]

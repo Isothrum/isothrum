@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::context::Context;
-use crate::host::{ALL_OSES, Arch, HostOs};
+use crate::host::{ALL_OSES, Arch, HostOs, LinuxPackages, Packages};
 use crate::providers::{Provider, ProviderRow};
 
 pub mod added;
@@ -135,6 +135,12 @@ const VAGRANT_NO_BUILD: &[NoBuild] = &[NoBuild {
     why: "HashiCorp ships no Linux arm64 build, and the distribution's Vagrant is older than the 2.4.0 a run needs (an older one adds a box's x86_64 build on an arm64 computer)",
 }];
 
+/// Azure CLI's own Linux install, where a setup doesn't install it (dnf, no package manager).
+const AZURE_CLI_PAGE: &str = "https://learn.microsoft.com/cli/azure/install-azure-cli-linux";
+
+/// Google Cloud CLI's own install, where a setup doesn't install it.
+const GCLOUD_PAGE: &str = "https://cloud.google.com/sdk/docs/install";
+
 const GCLOUD_NO_BUILD: &[NoBuild] = &[NoBuild {
     os: HostOs::Windows,
     arch: Arch::Arm64,
@@ -210,10 +216,10 @@ impl Dependency {
             },
             Dependency::Libvirt => row(Runs::As(Provider::Libvirt), None, None, Some("https://libvirt.org/")),
             Dependency::Awscli => row(ANY, Some(("aws", &["--version"])), Some("Amazon.AWSCLI"), None),
-            Dependency::Azurecli => row(ANY, Some(("az", &["version"])), Some("Microsoft.AzureCLI"), None),
+            Dependency::Azurecli => row(ANY, Some(("az", &["version"])), Some("Microsoft.AzureCLI"), Some(AZURE_CLI_PAGE)),
             Dependency::Gcloud => ToolRow {
                 no_build: GCLOUD_NO_BUILD,
-                ..row(ANY, Some(("gcloud", &["--version"])), Some("Google.CloudSDK"), None)
+                ..row(ANY, Some(("gcloud", &["--version"])), Some("Google.CloudSDK"), Some(GCLOUD_PAGE))
             },
             Dependency::Wsl => row(Runs::On(&[HostOs::Windows]), None, None, None),
             Dependency::VmwareUtility => row(ANY, None, None, Some("https://developer.hashicorp.com/vagrant/install/vmware")),
@@ -262,6 +268,15 @@ impl Dependency {
         match self.row().runs {
             Runs::On(oses) => oses.contains(&os),
             Runs::As(provider) => ProviderRow::of(provider).oses.contains(&os),
+        }
+    }
+
+    /// [`Dependency::runs_on`] as an install or a removal asks it: refused when it doesn't.
+    pub(crate) fn runs_here(self, os: HostOs) -> Result<(), Refusal> {
+        if self.runs_on(os) {
+            Ok(())
+        } else {
+            Err(Refusal::NotHere { dependency: self, os })
         }
     }
 }
@@ -467,19 +482,33 @@ pub fn plan(dep: Dependency, host: &crate::host::Host, user: Option<&str>, eleva
     Ok(steps)
 }
 
+/// Why a setup would refuse to install `dep` on `host` for a reason known before anything runs,
+/// when it would: its vendor ships no build here ([`Refusal::NoBuild`]), or, on a Linux
+/// distribution served through dnf, it installs through apt only ([`Refusal::AptOnly`], as
+/// [`linux::install`] refuses it). A setup's plan offers no install of it then, but its user's own
+/// install. Nothing is run or written.
+#[must_use]
+pub fn refused_before_running(dep: Dependency, host: &crate::host::Host) -> Option<Refusal> {
+    if let Some(why) = dep.no_build(host.os, host.arch) {
+        return Some(Refusal::NoBuild {
+            dependency: dep,
+            os: host.os,
+            arch: host.arch,
+            why,
+        });
+    }
+    let dnf = host.os == HostOs::Linux && host.packages == Some(Packages::Linux(LinuxPackages::Dnf));
+    (dnf && matches!(dep, Dependency::Azurecli | Dependency::Gcloud | Dependency::VmwareUtility)).then_some(Refusal::AptOnly { dependency: dep })
+}
+
 /// [`plan`]'s steps, as the host's OS makes them.
 fn os_plan(dep: Dependency, host: &crate::host::Host, user: Option<&str>, elevation: Elevation) -> Result<Vec<Step>, Refusal> {
-    if !dep.runs_on(host.os) {
-        return Err(Refusal::NotHere { dependency: dep, os: host.os });
-    }
+    dep.runs_here(host.os)?;
     match host.os {
         HostOs::Macos => macos::install(dep, host.packages, host.arch, elevation),
         HostOs::Windows => windows::install(dep, host.arch),
         HostOs::Linux => {
-            let root = linux::Root {
-                elevation,
-                proxy: linux::proxy_assignments(|name| std::env::var(name).ok()),
-            };
+            let root = linux::Root::with_this_proxy(elevation);
             linux::install(dep, host.packages, host.arch, user, &root)
         }
     }
@@ -497,15 +526,10 @@ fn os_plan(dep: Dependency, host: &crate::host::Host, user: Option<&str>, elevat
 /// [`Refusal::NothingAdded`] when `added` lists nothing of `dep`'s, or why it can't be removed
 /// there.
 pub fn removal(dep: Dependency, host: &crate::host::Host, added: &[Item], elevation: Elevation, virtualbox: Option<&str>) -> Result<Vec<Step>, Refusal> {
-    if !dep.runs_on(host.os) {
-        return Err(Refusal::NotHere { dependency: dep, os: host.os });
-    }
+    dep.runs_here(host.os)?;
     match host.os {
         HostOs::Linux => {
-            let root = linux::Root {
-                elevation,
-                proxy: linux::proxy_assignments(|name| std::env::var(name).ok()),
-            };
+            let root = linux::Root::with_this_proxy(elevation);
             linux::uninstall(dep, host.packages, added, &root)
         }
         _ if !added.contains(&Item::Tool(dep)) => Err(Refusal::NothingAdded { dependency: dep }),
@@ -515,7 +539,7 @@ pub fn removal(dep: Dependency, host: &crate::host::Host, added: &[Item], elevat
 }
 
 /// Whether `dep` is installed on the context's host; `None` when that can't be told (WSL, Hyper-V).
-/// The tool itself ([`tool_found`]); a hypervisor with the programs its VMs need beside it
+/// The tool itself (`tool_found`); a hypervisor with the programs its VMs need beside it
 /// ([`crate::providers::helpers()`]), as its provider's detection reads it: one without them is
 /// installed again, which brings them.
 pub async fn present(cx: &Context, dep: Dependency) -> Option<bool> {

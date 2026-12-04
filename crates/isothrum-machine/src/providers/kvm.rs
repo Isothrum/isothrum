@@ -173,6 +173,70 @@ pub(super) fn new_login_group(provider: Provider, host: &Host) -> String {
     }
 }
 
+/// Whether this account's systemd user manager lacks the group `/dev/kvm` opens through (Linux):
+/// the manager starts Docker Desktop's service (`systemctl --user`), whose VM opens `/dev/kvm`,
+/// with the groups it had when it started. One started before the account joined the group lacks
+/// it until it starts again; a lingering one (`loginctl enable-linger`) outlives a new login. False
+/// when it can't be told: no `/dev/kvm`, one open to everyone (Fedora's, Arch's), no manager.
+pub(crate) async fn user_manager_lacks_kvm(cx: &Context) -> bool {
+    let device = &cx.host.devices.kvm;
+    let Some(gid) = device_gid(device).filter(|_| !open_to_everyone(device)) else {
+        return false;
+    };
+    let Ok(pid) = cx.read_ok("systemctl", &["--user", "show", "-p", "MainPID", "--value"]).await else {
+        return false;
+    };
+    let pid = pid.trim();
+    if pid.is_empty() || pid == "0" {
+        return false;
+    }
+    // `/proc/<pid>/status`, beside `/proc/modules` (the devices' `/proc`, a test's root's own).
+    let status = cx.host.devices.proc_modules.with_file_name(pid).join("status");
+    std::fs::read_to_string(status).is_ok_and(|status| !has_group(&status, gid))
+}
+
+/// Whether a `/proc/<pid>/status` lists `gid` among its process's groups (`Groups:`), or as its
+/// group (`Gid:`, the real one first).
+fn has_group(status: &str, gid: u32) -> bool {
+    let field = |name: &str| status.lines().find_map(|l| l.strip_prefix(name)).unwrap_or_default().to_owned();
+    let gid = gid.to_string();
+    field("Groups:").split_whitespace().any(|g| g == gid) || field("Gid:").split_whitespace().next() == Some(gid.as_str())
+}
+
+/// Whether `device` may be opened by everyone (mode `o+rw`).
+#[cfg(unix)]
+fn open_to_everyone(device: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(device).is_ok_and(|m| m.permissions().mode() & 0o006 == 0o006)
+}
+
+#[cfg(not(unix))]
+fn open_to_everyone(_device: &std::path::Path) -> bool {
+    true
+}
+
+/// Whether this account's user manager outlives its logins (`loginctl enable-linger`): a new
+/// login doesn't start it again, a restart does.
+pub(crate) async fn lingers(cx: &Context) -> bool {
+    let Ok(user) = cx.read_ok("id", &["-un"]).await else {
+        return false;
+    };
+    cx.read_ok("loginctl", &["show-user", user.trim(), "-p", "Linger", "--value"])
+        .await
+        .is_ok_and(|v| v.trim() == "yes")
+}
+
+/// Whether this account is in `group` in the group database (`id -nG <user>`), which a session
+/// may not have applied yet.
+pub(crate) async fn account_in(cx: &Context, group: &str) -> bool {
+    let Ok(user) = cx.read_ok("id", &["-un"]).await else {
+        return false;
+    };
+    cx.read_ok("id", &["-nG", user.trim()])
+        .await
+        .is_ok_and(|groups| groups.split_whitespace().any(|g| g == group))
+}
+
 /// The groups this account belongs to that this session doesn't have yet (Linux): added since it
 /// logged in, like the libvirt and kvm groups an install adds it to, they apply from its next
 /// login. `id -nG <user>` reads the group database, `id -nG` this process's own groups. Empty
@@ -232,13 +296,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut host = linux(dir.path());
         assert!(!holds_virtualization(&host), "no /proc/modules: can't be told");
-        for (path, text) in [
-            (&host.devices.proc_modules, "kvm_amd 1 0 - Live 0x0\n"),
-            (&host.devices.kvm_virt_at_load, "Y\n"),
-        ] {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        }
+        crate::testing::kvm_holding(&host, "kvm_amd 1 0 - Live 0x0\n");
         assert!(holds_virtualization(&host));
         host.os = HostOs::Macos;
         assert!(!holds_virtualization(&host));

@@ -133,6 +133,23 @@ async fn an_engine_slow_to_answer_reads_running_as_the_cli_finds_it() {
     assert_eq!(brief(&engines(&cx).await), [(Engine::DockerDesktop, "desktop-linux", true, true)]);
 }
 
+/// Regression (GitHub's windows-2025 runner): the first `docker info` of a Windows Server's cold
+/// Docker Engine ran past the probe, and the engine the CLI used was left out of the list while
+/// `docker info` answered a second later. A call that runs out of time is made once more.
+#[tokio::test(start_paused = true)]
+async fn an_engine_whose_first_answer_runs_out_of_time_is_asked_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let infos = AtomicUsize::new(0);
+    let tools = FakeProcesses::model(move |call| match call.args.first().map(String::as_str) {
+        Some("context") => Reply::ok("default\ttrue\n"),
+        _ if infos.fetch_add(1, Ordering::SeqCst) == 0 => Reply::ok("Windows Server\n").after(Duration::from_secs(3600)),
+        _ => Reply::ok("Microsoft Windows Server Version 24H2\n"),
+    });
+    let (cx, tools) = on(HostOs::Windows, tools);
+    assert_eq!(brief(&engines(&cx).await), [(Engine::Native, "default", true, true)]);
+    assert_eq!(tools.made("docker --context default info").len(), 2, "asked again once");
+}
+
 /// A context that says nothing by its name (`default` on a Mac) is known by the daemon it
 /// reaches; two contexts to one engine count once.
 #[tokio::test(start_paused = true)]
@@ -143,6 +160,20 @@ async fn a_context_without_a_telling_name_is_known_by_its_daemon() {
         .build();
     let found = engines(&on(HostOs::Macos, tools).0).await;
     assert_eq!(brief(&found), [(Engine::DockerDesktop, "default", true, true)]);
+}
+
+/// Regression (Debian 13 with Docker Desktop only): the CLI's `default` context, which no daemon
+/// answers, read as a stopped Docker Engine the Machine page offered to fix. Without Docker
+/// Engine's daemon or unit installed, it is no engine.
+#[tokio::test(start_paused = true)]
+async fn the_clis_default_context_alone_is_no_docker_engine() {
+    let tools = FakeProcesses::script()
+        .expect("docker context ls", Reply::ok("default\tfalse\ndesktop-linux\ttrue\n"))
+        .expect("docker --context desktop-linux info", Reply::ok("Docker Desktop\n"))
+        .expect("docker --context default info", Reply::fail(1, DOWN))
+        .build();
+    let (cx, _tools) = on(HostOs::Linux, tools);
+    assert_eq!(brief(&engines(&cx).await), [(Engine::DockerDesktop, "desktop-linux", true, true)]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -171,6 +202,11 @@ async fn an_empty_docker_info_is_a_daemon_that_doesnt_answer() {
         "{err:?}"
     );
     assert!(!tools.made("docker version").is_empty(), "the reason is asked of docker version");
+    // Docker Engine is installed (its daemon is there): stopped, it is still listed.
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("usr/bin")).unwrap();
+    std::fs::write(root.path().join("usr/bin/dockerd"), "").unwrap();
+    let cx = Context::new(Arc::clone(&cx.runner), linux_host(root.path()));
     let found = engines(&cx).await;
     assert_eq!(found.iter().map(|e| (e.engine, e.running)).collect::<Vec<_>>(), [(Engine::Native, false)]);
     // Refused to this account: the same reply tells it apart.
@@ -284,4 +320,22 @@ async fn docker_desktops_own_cli_answers_while_path_has_none() {
     host.os = HostOs::Linux;
     let linux = FakeProcesses::script().expect("docker info", Reply::missing()).build();
     assert_eq!(daemon_os(&Context::new(Arc::new(linux), host)).await, Err(NoAnswer::NoCli));
+}
+
+/// The engines installed: each with a context, running or not, once; and Docker Desktop, stopped
+/// without a context (Linux's removes it), from its install alone.
+#[test]
+fn the_engines_installed_are_those_with_a_context_and_docker_desktop_from_its_install() {
+    let root = tempfile::tempdir().unwrap();
+    let devices = crate::host::Devices::under(root.path());
+    let status = |engine, running| EngineStatus {
+        engine,
+        context: engine.id().to_owned(),
+        running,
+        current: false,
+    };
+    let engines = [status(Engine::Native, false), status(Engine::Colima, true), status(Engine::Colima, false)];
+    assert_eq!(installed_of(&engines, &devices), [Engine::Native, Engine::Colima]);
+    std::fs::create_dir_all(root.path().join("opt/docker-desktop")).unwrap();
+    assert_eq!(installed_of(&engines, &devices), [Engine::Native, Engine::Colima, Engine::DockerDesktop]);
 }

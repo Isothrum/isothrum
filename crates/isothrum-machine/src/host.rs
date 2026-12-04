@@ -153,6 +153,15 @@ pub struct Devices {
     /// They record the version of the agreement its user accepted in its window
     /// ([`crate::docker::agreement_accepted`]).
     pub docker_desktop_settings: Vec<PathBuf>,
+    /// What a Docker Desktop install leaves, any one there saying it is installed even while it
+    /// is stopped and has no Docker context (Linux's removes its context when it stops):
+    /// `Docker.app` in `/Applications` or `~/Applications` (macOS), `Docker Desktop.exe` under
+    /// `%ProgramFiles%` (Windows), `/opt/docker-desktop` or its user service (Linux).
+    pub docker_desktop_installs: Vec<PathBuf>,
+    /// What Docker Engine's install leaves on Linux: its daemon (`dockerd`) or its systemd unit.
+    /// Without one, the Docker CLI's `default` context reaches no Docker Engine here (the CLI
+    /// alone, Docker Desktop's package among others, lists it anyway).
+    pub docker_engine_installs: Vec<PathBuf>,
     /// UTM's app bundle (macOS): in `/Applications`, else in the user's own `~/Applications` (an
     /// install without an administrator's password); `/Applications/UTM.app` when in neither.
     pub utm_app: PathBuf,
@@ -263,6 +272,43 @@ fn on_path(path: Option<&std::ffi::OsStr>, program: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What a Docker Desktop install leaves on `os` ([`Devices::docker_desktop_installs`]).
+fn docker_desktop_installs(os: HostOs) -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/nonexistent"), PathBuf::from);
+    match os {
+        HostOs::Macos => vec![PathBuf::from("/Applications/Docker.app"), home.join("Applications/Docker.app")],
+        HostOs::Windows => vec![
+            std::env::var_os("ProgramFiles")
+                .map_or_else(|| PathBuf::from("C:\\Program Files"), PathBuf::from)
+                .join("Docker")
+                .join("Docker")
+                .join("Docker Desktop.exe"),
+        ],
+        HostOs::Linux => vec![
+            PathBuf::from("/opt/docker-desktop"),
+            PathBuf::from("/usr/lib/systemd/user/docker-desktop.service"),
+        ],
+    }
+}
+
+/// What a Docker Engine install leaves on `os` ([`Devices::docker_engine_installs`]): Linux only.
+fn docker_engine_installs(os: HostOs, root: &Path) -> Vec<PathBuf> {
+    if os != HostOs::Linux {
+        return Vec::new();
+    }
+    [
+        "usr/bin/dockerd",
+        "usr/sbin/dockerd",
+        "usr/local/bin/dockerd",
+        "usr/lib/systemd/system/docker.service",
+        "lib/systemd/system/docker.service",
+        "etc/systemd/system/docker.service",
+    ]
+    .iter()
+    .map(|p| root.join(p))
+    .collect()
+}
+
 /// Docker Desktop's settings files in its folder `dir`: today's, then the one before 4.34.
 fn docker_desktop_settings(dir: &Path) -> Vec<PathBuf> {
     vec![dir.join("settings-store.json"), dir.join("settings.json")]
@@ -322,6 +368,8 @@ impl Devices {
                 .map_or_else(|| PathBuf::from("/nonexistent"), PathBuf::from)
                 .join(".docker/run/docker.sock"),
             docker_desktop_settings: docker_desktop_settings(&docker_desktop_folder(os)),
+            docker_desktop_installs: docker_desktop_installs(os),
+            docker_engine_installs: docker_engine_installs(os, Path::new("/")),
             utm_app: utm_app(&mac_bases),
             hyperv_service: windows_folder("SystemRoot", "C:\\Windows").join("System32").join("vmms.exe"),
             vmware_utility,
@@ -364,6 +412,12 @@ impl Devices {
             applications: root.join("Applications"),
             docker_desktop_socket: root.join("home/.docker/run/docker.sock"),
             docker_desktop_settings: docker_desktop_settings(&root.join("home/Library/Group Containers/group.com.docker")),
+            docker_desktop_installs: vec![
+                root.join("Applications/Docker.app"),
+                root.join("Program Files/Docker/Docker/Docker Desktop.exe"),
+                root.join("opt/docker-desktop"),
+            ],
+            docker_engine_installs: docker_engine_installs(HostOs::Linux, root),
             utm_app: root.join("Applications/UTM.app"),
             hyperv_service: root.join("Windows/System32/vmms.exe"),
             vmware_utility: root.join("opt/vagrant-vmware-desktop/bin/vagrant-vmware-utility"),
