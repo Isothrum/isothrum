@@ -27,6 +27,7 @@ use std::path::PathBuf;
 pub(crate) use docker_context::DockerContext;
 pub(crate) use elevated::{DECLINED, Elevated, once as elevated_once};
 pub use elevated::{HyperVRights, may_manage_hyperv};
+#[cfg(windows)]
 pub(crate) use shim::system_tool;
 pub use system::SystemProcesses;
 pub(crate) use tail::Tail;
