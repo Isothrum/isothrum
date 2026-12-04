@@ -1,7 +1,7 @@
 //! The ports a VM forwards from the host, where `vagrant port` can't list them: vagrant-qemu's
 //! asked of its QEMU's monitor (`info usernet`), the socket vagrant-qemu records (vagrant-qemu
 //! keeps no list of them of its own); Hyper-V's, which forwards none itself, read from Windows'
-//! port proxy, where Isoloom relays each published port from 127.0.0.1 to the VM's address
+//! port proxy, where a project's generator relays each published port from 127.0.0.1 to the VM's address
 //! (`netsh interface portproxy show v4tov4`, matched to the addresses Hyper-V gives the VM).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -187,9 +187,9 @@ Address         Port        Address         Port
 0.0.0.0         8081        172.24.246.216  81
 ";
 
-    /// Regression: a Hyper-V lab's port bindings were never shown (Vagrant's Hyper-V provider
+    /// Regression: a Hyper-V VM's port bindings were never shown (Vagrant's Hyper-V provider
     /// can't list forwarded ports), so the app offered the VM's own address instead of
-    /// 127.0.0.1:8080, where Isoloom relays its port 80.
+    /// 127.0.0.1:8080, where the project's relay takes its port 80.
     #[test]
     fn a_hyperv_vms_ports_are_the_port_proxy_relays_to_its_addresses() {
         let lines: Vec<String> = SAID.lines().map(str::to_owned).collect();
