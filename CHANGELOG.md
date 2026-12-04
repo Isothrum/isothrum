@@ -17,6 +17,13 @@ Terraform), usable on any project of those formats.
   `graphical_console` or `native_console` for any other machine failed with `machine_unknown`
   ("run ... has no machine ..."). The run's other machines stand as last read, as `status` says
   them.
+- **Two reads of a run at once no longer read its running machines as busy.** An embedder that
+  polled a run's status from two places (a lab page and its attack box card) ran two `vagrant
+  status` together; on Hyper-V each read takes the machines' locks for longer than a refused read
+  waits, so a running machine read as busy and its screen was refused ("another process is acting
+  on it"). A runner now reads a run one read at a time. And a machine another process's lock hides
+  stands as last read for its screen: one that ran is asked of its hypervisor, which shows it
+  whatever acts on it.
 
 ## [4.0.0] — 2026-12-02
 

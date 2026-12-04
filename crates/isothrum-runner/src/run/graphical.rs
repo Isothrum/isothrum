@@ -109,26 +109,25 @@ impl Running<'_> {
 
     /// Refuses `machine` unless the run has it running, as its tool says now; while an operation
     /// holds the run its tool isn't asked (it would contend with it), and the hypervisor answers
-    /// for itself.
+    /// for itself. A machine another process's lock hides (a status read of its, or its own
+    /// operation) stands as the run last read it: one that ran is asked of its hypervisor all the
+    /// same, which shows it whatever is acting on it.
     async fn running_now(&self, cx: &ToolCx<'_>, machine: &str) -> Result<()> {
         let recorded = self.runner.store.record(&self.name)?.map_or(crate::state::RunState::Absent, |r| r.state);
         if self.held(recorded)? {
             return Ok(());
         }
-        let (seen, _) = self.driver.observe(cx).await?;
-        let state = match seen.machines.iter().find(|m| m.name == machine) {
-            Some(found) => found.state.clone(),
+        let seen = {
+            let _turn = self.runner.read_turn(&self.name).await;
+            self.driver.observe(cx).await?.0
+        };
+        let refused = seen.machines.iter().any(|m| m.state == MachineState::Busy);
+        let state = match seen.machines.iter().find(|m| m.name == machine).map(|m| m.state.clone()) {
+            Some(MachineState::Busy) => self.last_read(machine)?.unwrap_or(MachineState::Busy),
+            Some(state) => state,
             // A read another process's locks refused names only the machines it holds, busy: the
             // run's others stand as last read (as its status says them), not as machines it lacks.
-            None if seen.machines.iter().any(|m| m.state == MachineState::Busy) => self
-                .runner
-                .store
-                .db()
-                .read(|tx| tx.run(&self.name))?
-                .and_then(|r| r.observed)
-                .and_then(|last| last.machines.into_iter().find(|m| m.name == machine))
-                .map(|m| m.state)
-                .ok_or_else(|| unknown(&self.name, machine))?,
+            None if refused => self.last_read(machine)?.ok_or_else(|| unknown(&self.name, machine))?,
             None => return Err(unknown(&self.name, machine)),
         };
         match &state {
@@ -139,6 +138,18 @@ impl Running<'_> {
             s if s.runs() => Ok(()),
             s => Err(no_console(machine, format!("it isn't running ({s})"))),
         }
+    }
+
+    /// `machine`'s state as the run last read it, if it read it.
+    fn last_read(&self, machine: &str) -> Result<Option<MachineState>> {
+        Ok(self
+            .runner
+            .store
+            .db()
+            .read(|tx| tx.run(&self.name))?
+            .and_then(|r| r.observed)
+            .and_then(|last| last.machines.into_iter().find(|m| m.name == machine))
+            .map(|m| m.state))
     }
 }
 
