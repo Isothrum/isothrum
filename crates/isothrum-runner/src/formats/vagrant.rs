@@ -414,8 +414,8 @@ impl FormatDriver for Vagrant {
                         guest: f.guest,
                         host: f.host,
                     })),
-                    // vagrant-qemu can't list them: its QEMU says them. libvirt can't either, and
-                    // ESXi forwards nothing: no port is proven.
+                    // vagrant-qemu can't list them: its QEMU says them. Hyper-V can't either: its
+                    // VMs' are read below. libvirt can't, ESXi forwards none: no port is proven.
                     Err(CliError::Failed {
                         failure: Failure::PortsUnsupported,
                         ..
@@ -441,6 +441,7 @@ impl FormatDriver for Vagrant {
                 windows: false,
             });
         }
+        forwards::relayed(cx, &mut machines).await;
         let state = gone::run_state(&machines, &gone);
         Ok((Seen { machines, ..Seen::default() }, state))
     }

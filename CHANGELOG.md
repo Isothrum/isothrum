@@ -9,6 +9,13 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Added
+
+- **A Hyper-V VM's published ports are in its status.** Vagrant's Hyper-V provider can't list
+  forwarded ports, so `published` stayed empty though Windows' port proxy relays each one from
+  127.0.0.1 (Isoloom sets the relays): the relays to a VM's addresses, as Hyper-V gives them, are
+  now read for its running VMs (one PowerShell read per status, no elevation), TCP.
+
 ### Fixed
 
 - **A machine's screen opens while another process holds a machine of the run.** When Vagrant's
