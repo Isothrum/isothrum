@@ -46,7 +46,8 @@ fn protect(folder: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     // No console window flashes in a GUI embedder while the home is made owner-only.
     let headless = windows::Win32::System::Threading::CREATE_NO_WINDOW.0;
-    let whoami = std::process::Command::new("whoami")
+    let root = std::env::var_os("SystemRoot");
+    let whoami = std::process::Command::new(crate::process::system_tool("whoami", root.as_deref()))
         .args(["/user", "/fo", "csv", "/nh"])
         .creation_flags(headless)
         .output()?;
@@ -56,7 +57,7 @@ fn protect(folder: &Path) -> std::io::Result<()> {
             String::from_utf8_lossy(&whoami.stderr).trim()
         ))
     })?;
-    let icacls = std::process::Command::new("icacls")
+    let icacls = std::process::Command::new(crate::process::system_tool("icacls", root.as_deref()))
         .arg(folder)
         .args(grants(&sid))
         .creation_flags(headless)

@@ -13,6 +13,23 @@
 //!   `TF_VAR_region`): a destroy would then go wherever the shell points now, not where the run
 //!   was applied. Terraform inherits none of them; the manifest's params and connection
 //!   slots, delivered to its steps, are the only cloud settings it gets.
+//! - **Windows' own tools.** A runner started from Git Bash (or with Git's `usr\bin` on its
+//!   search path) finds Git's GNU `whoami` before Windows' own, which refuses `/groups`: the
+//!   account's Hyper-V rights then read as unknown, and every Hyper-V operation asked for an
+//!   administrator. Windows' tools are started from `%SystemRoot%\System32`.
+
+/// Windows' own tools another program ships under the same name (Git's GNU `whoami`): started
+/// from `%SystemRoot%\System32` on Windows ([`system_tool`]).
+const WINDOWS_TOOLS: &[&str] = &["whoami", "icacls"];
+
+/// `program` as Windows' own tool, from `system_root`'s `System32`, when it is one of theirs
+/// ([`WINDOWS_TOOLS`]) and a system root is known; else as it is, found on the search path.
+pub(crate) fn system_tool(program: &str, system_root: Option<&std::ffi::OsStr>) -> std::ffi::OsString {
+    match system_root {
+        Some(root) if WINDOWS_TOOLS.contains(&program) => std::path::Path::new(root).join("System32").join(format!("{program}.exe")).into_os_string(),
+        _ => program.into(),
+    }
+}
 
 /// The tools run through `cmd /C` on Windows.
 pub(super) const SHIMMED: &[&str] = &["az", "gcloud", "oci"];
@@ -159,5 +176,17 @@ mod tests {
         assert!(!strips_engine_overrides(Some("not json")));
         assert!(!strips_engine_overrides(None));
         assert!(uses_engine("docker") && !uses_engine("vagrant"));
+    }
+
+    /// Regression: a launcher started from Git Bash ran Git's GNU `whoami`, which refuses
+    /// `/groups`: a member of Hyper-V Administrators read as unknown, and every Hyper-V operation
+    /// asked for an administrator. Windows' own tools come from its `System32`.
+    #[test]
+    fn windows_own_tools_come_from_its_system32() {
+        let root = std::ffi::OsStr::new(r"C:\Windows");
+        let whoami = std::path::PathBuf::from(system_tool("whoami", Some(root)));
+        assert_eq!(whoami, std::path::Path::new(r"C:\Windows").join("System32").join("whoami.exe"));
+        assert_eq!(system_tool("vagrant", Some(root)), "vagrant", "any other tool from the search path");
+        assert_eq!(system_tool("whoami", None), "whoami", "no system root known: as it is");
     }
 }

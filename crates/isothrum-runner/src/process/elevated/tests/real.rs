@@ -145,3 +145,13 @@ async fn within_30s(e: &Elevated, spec: &ProcessSpec) -> (Result<Exit, ProcessEr
         .await
         .expect("the call waited for an answer that won't come")
 }
+
+/// Regression: a runner started from Git Bash, whose search path finds Git's GNU `whoami` first,
+/// couldn't read the account's groups (`whoami /groups` refused), so every Hyper-V operation
+/// asked for an administrator. Windows' own `whoami` always answers, whatever the search path.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_rights_check_answers_whatever_whoami_comes_first_on_the_path() {
+    let rights = may_manage_hyperv(&crate::process::SystemProcesses::default()).await;
+    assert_ne!(rights, HyperVRights::Unknown);
+}
