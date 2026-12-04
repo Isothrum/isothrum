@@ -46,6 +46,7 @@ $(git log --format=%H $range | while read -r commit; do git diff-tree --no-commi
 done
 
 if [ "$pushing" -eq 1 ]; then
-  gate "$(printf '%s\n' "$touched" | grep . | sort -u)"
+  # In byte order, whatever the locale: en_US and the like skip the dot of .gitattributes.
+  gate "$(printf '%s\n' "$touched" | grep . | LC_ALL=C sort -u)"
 fi
 exit 0
