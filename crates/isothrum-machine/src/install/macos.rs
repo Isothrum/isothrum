@@ -21,7 +21,7 @@
 //!   macOS ones). Their Python is a formula, built from source on an Intel Mac that lacks it.
 //!
 //! A Mac with MacPorts instead (an Intel Mac's usual one: [`crate::host::usual_packages_on`])
-//! installs the apps and Vagrant from their vendors' own addresses ([`mac_image::Direct`]: MacPorts
+//! installs the apps and Vagrant from their vendors' own addresses (`mac_image::Direct`: MacPorts
 //! has none of them), and Terraform, QEMU, the Azure CLI and the Google Cloud CLI from MacPorts'
 //! ports, which install as root (macOS's administrator prompt) from its prebuilt archives where it
 //! has them.

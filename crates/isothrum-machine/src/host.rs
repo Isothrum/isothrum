@@ -515,7 +515,7 @@ impl Host {
     }
 
     /// This computer, its package manager looked up now: Homebrew or MacPorts where their
-    /// installers put them ([`mac_packages`]); `apt-get`, else `dnf`, when it answers `--version`
+    /// installers put them (`mac_packages`); `apt-get`, else `dnf`, when it answers `--version`
     /// (through `runner`).
     pub async fn here(runner: &dyn ProcessRunner) -> Host {
         let os = this_host();
