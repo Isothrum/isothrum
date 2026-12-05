@@ -22,15 +22,20 @@ fn terraform() -> FakeProcesses {
     })
 }
 
+/// Asserts `request` is signed in with the run's token.
+fn signed_in(request: &Request) {
+    assert_eq!(
+        request.header("authorization"),
+        Some(format!("PVEAPIToken={TOKEN}").as_str()),
+        "signed in with the run's token"
+    );
+}
+
 /// Proxmox VE's API answering each request by its path: `listing` for `cluster/resources`,
 /// `free_id` (the id `cluster/nextid` gives back, or a refusal) for `nextid`.
 fn api(listing: &'static str, free_id: Option<&'static str>) -> impl Fn(&Request) -> (u16, String) + Send + Sync + 'static {
     move |request| {
-        assert_eq!(
-            request.header("authorization"),
-            Some(format!("PVEAPIToken={TOKEN}").as_str()),
-            "signed in with the run's token"
-        );
+        signed_in(request);
         assert_eq!(request.method, "GET", "a read is a GET");
         if request.target.ends_with("/api2/json/cluster/resources?type=vm") {
             (200, listing.to_owned())
@@ -133,11 +138,7 @@ resource "proxmox_virtual_environment_vm" "worker" {
 /// Proxmox VE's API answering node `pve`'s status with `free_mb` of memory free (of 8 GB).
 fn node_with(free_mb: u64) -> impl Fn(&Request) -> (u16, String) + Send + Sync + 'static {
     move |request| {
-        assert_eq!(
-            request.header("authorization"),
-            Some(format!("PVEAPIToken={TOKEN}").as_str()),
-            "signed in with the run's token"
-        );
+        signed_in(request);
         assert!(request.target.ends_with("/api2/json/nodes/pve/status"), "an unscripted request: {request:?}");
         let memory = serde_json::json!({ "total": 8192_u64 << 20, "used": (8192 - free_mb) << 20, "free": free_mb << 20 });
         (200, serde_json::json!({ "data": { "memory": memory } }).to_string())
