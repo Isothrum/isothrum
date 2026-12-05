@@ -37,6 +37,7 @@
 
 mod adopt;
 mod console;
+mod headroom;
 mod jump;
 mod machines;
 mod required;
@@ -298,6 +299,8 @@ impl FormatDriver for Terraform {
         let module = Module::of(cx);
         cx.steps.start(Phase::Init, None);
         let state = module.init().await?;
+        // Before Terraform makes any VM: a Proxmox VE node without the memory for them is said.
+        headroom::check(&module, state, "up").await?;
         cx.steps.done(Phase::Init, None);
         cx.steps.start(Phase::Apply, None);
         jump::through(&module, async |m| {

@@ -291,6 +291,11 @@
           "type": "string"
         },
         {
+          "const": "server_full",
+          "description": "The Proxmox VE node the run's VMs go on hasn't the memory free for the VMs a step would\nmake (their guests' memory and QEMU's share): refused before any is made.",
+          "type": "string"
+        },
+        {
           "const": "corrupt",
           "description": "A file of the runner's own (a record, a ledger entry) is there but isn't what it wrote:\nnot JSON, or another version's shape.",
           "type": "string"
@@ -837,6 +842,53 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The Proxmox VE node hasn't the memory free for the VMs a step would make.",
+          "properties": {
+            "free_mb": {
+              "description": "What the node has free for them, in MB.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "server_full",
+              "type": "string"
+            },
+            "machines": {
+              "description": "The VMs the step would make there.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "needed_mb": {
+              "description": "What they need, in MB.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "node": {
+              "description": "The node.",
+              "type": "string"
+            },
+            "server": {
+              "description": "The server, when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "node",
+            "machines",
+            "needed_mb",
+            "free_mb"
           ],
           "type": "object"
         },

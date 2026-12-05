@@ -97,7 +97,7 @@ async fn target(cx: &ToolCx<'_>, machine: &str) -> Result<(Api, String, String)>
 
 /// How the run says the server's certificate is trusted: by the fingerprint it pins, else the
 /// system's trust store. A pin that isn't one is said, never taken as none.
-fn trust(cx: &ToolCx<'_>) -> std::result::Result<Trust, String> {
+pub(super) fn trust(cx: &ToolCx<'_>) -> std::result::Result<Trust, String> {
     match cx.var(PIN_VAR) {
         None => Ok(Trust::System),
         Some(pin) => Fingerprint::parse(&pin)
@@ -216,7 +216,7 @@ async fn endpoint_output(module: &Module<'_, '_>, state: StateAt<'_>) -> Result<
 }
 
 /// How the run signs in to the API, as its provider would.
-fn credentials(cx: &ToolCx<'_>) -> Option<Credentials> {
+pub(super) fn credentials(cx: &ToolCx<'_>) -> Option<Credentials> {
     if let Some(token) = cx.var("PROXMOX_VE_API_TOKEN") {
         return Some(Credentials::Token(SecretValue::new(token)));
     }
