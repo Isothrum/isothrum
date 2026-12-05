@@ -280,17 +280,37 @@ pub(super) async fn reach(cx: &ToolCx<'_>, machine: &str) -> Result<Console> {
     Ok(console)
 }
 
-/// Proxmox VE's web console of `machine`'s VM: `<server>/?console=kvm&novnc=1&vmid=<id>&node=<node>`.
+/// Proxmox VE's web console of `machine`'s VM ([`console_url`]).
 pub(super) async fn native(cx: &ToolCx<'_>, machine: &str) -> Result<NativeConsole> {
-    let (api, node, id) = target(cx, machine).await?;
+    let (api, _, id) = target(cx, machine).await?;
     let app = NativeApp::new(APP, vec![NativeNeed::Browser]);
-    let url = format!("{}/?console=kvm&novnc=1&vmid={id}&node={node}", api.base);
-    Ok(NativeConsole::new(machine, &app, vec![NativeOpen::Url { url }]))
+    Ok(NativeConsole::new(
+        machine,
+        &app,
+        vec![NativeOpen::Url {
+            url: console_url(&api.base, id),
+        }],
+    ))
+}
+
+/// Proxmox VE's web UI at `base` on VM `id`'s Console tab. Not the bare noVNC page
+/// (`?console=kvm&novnc=1`): it needs the browser already signed in (its `PVEAuthCookie`) and
+/// says only "401: No ticket" without, while the UI asks for the sign-in first. The hash is the
+/// UI's own state (`PVE.StateProvider`: `v1`, then view, resource, tasks tab, node, storage, SDN,
+/// pool, VM, container and datacenter tabs; `0` the server view, `4` tasks, `8` console).
+fn console_url(base: &str, id: impl std::fmt::Display) -> String {
+    format!("{base}/#v1:0:=qemu%2F{id}:4:::::8:::")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_console_opens_the_ui_on_the_vms_console_tab_which_signs_in_first() {
+        // Regression: the bare noVNC page said "401: No ticket" to a browser not signed in.
+        assert_eq!(console_url("https://pve:8006", 101), "https://pve:8006/#v1:0:=qemu%2F101:4:::::8:::");
+    }
 
     #[test]
     fn only_a_proxmox_vm_offers_a_screen() {

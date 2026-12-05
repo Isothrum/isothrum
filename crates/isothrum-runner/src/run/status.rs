@@ -34,6 +34,7 @@ impl Running<'_> {
             return Ok(as_last_read(recorded, row.as_ref(), &[]));
         }
         let emitter = Emitter::silent(self.name.as_str(), self.runner.config.clock.as_ref());
+        let _turn = self.runner.read_turn(&self.name).await;
         let (seen, derived, screens, native) = self
             .with_cx(opts, &emitter, self.runner.config.processes.as_ref(), async |cx: &ToolCx<'_>| {
                 let (seen, derived) = self.driver.observe(cx).await?;

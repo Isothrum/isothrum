@@ -188,3 +188,64 @@ fn the_aws_cli_removal_leaves_a_link_it_didnt_make() {
     assert!(bin.join("aws").symlink_metadata().is_err(), "Amazon's link removed");
     assert!(bin.join("aws_completer").symlink_metadata().is_ok(), "Homebrew's link kept");
 }
+
+const PORT: &str = "/opt/local/bin/port";
+const MACPORTS: Option<Packages> = Some(Packages::MacPorts(PORT));
+
+#[test]
+fn a_mac_with_macports_installs_the_apps_from_their_vendors() {
+    for arch in [Arch::Amd64, Arch::Arm64] {
+        for dep in [Dependency::Docker, Dependency::Vagrant, Dependency::Virtualbox, Dependency::Utm] {
+            let plan = install(dep, MACPORTS, arch, PROMPT).unwrap();
+            let user = &plan[0].args[1];
+            assert!(!user.contains("brew") && !user.contains(PORT), "{dep:?}: {user}");
+            assert!(matches!(plan[0].note, Some(Note::InstallingFromVendor { dependency, .. }) if dependency == dep));
+        }
+        let aws = install(Dependency::Awscli, MACPORTS, arch, PROMPT).unwrap();
+        assert!(aws[0].args[1].contains("AWSCLIV2.pkg"));
+        assert!(install(Dependency::VmwareUtility, MACPORTS, arch, PROMPT).is_ok());
+    }
+}
+
+#[test]
+fn a_mac_with_macports_installs_the_rest_from_its_ports_as_an_administrator() {
+    for arch in [Arch::Amd64, Arch::Arm64] {
+        for (dep, port) in [
+            (Dependency::Terraform, "terraform"),
+            (Dependency::Qemu, "qemu"),
+            (Dependency::Azurecli, "azure-cli"),
+            (Dependency::Gcloud, "google-cloud-sdk"),
+        ] {
+            let plan = install(dep, MACPORTS, arch, PROMPT).unwrap();
+            assert_eq!((programs(&plan), plan[0].note), (vec!["sh"], Some(Note::InstallingWithMacPorts(dep))));
+            let [c, user, zero, root] = plan[0].args.as_slice() else {
+                panic!("{:?}", plan[0].args)
+            };
+            assert_eq!((c.as_str(), zero.as_str()), ("-c", "sh"));
+            assert!(crate::testing::sh_parses(user) && crate::testing::sh_parses(root), "{user}\n{root}");
+            assert!(user.contains("with administrator privileges"), "installed as root: {user}");
+            assert!(
+                root.contains(&format!("'{PORT}' -N selfupdate ||")) && root.ends_with(&format!("'{PORT}' -N install {port}")),
+                "{root}"
+            );
+        }
+    }
+    let unattended = install(Dependency::Qemu, MACPORTS, Arch::Amd64, Elevation::Unattended { root: false }).unwrap();
+    assert!(unattended[0].args[1].contains(r#"sudo -n /bin/sh -c "$1" sh"#), "{:?}", unattended[0].args);
+}
+
+#[test]
+fn a_mac_with_macports_removes_its_ports_with_it_as_an_administrator() {
+    for (dep, port) in [
+        (Dependency::Terraform, "terraform"),
+        (Dependency::Qemu, "qemu"),
+        (Dependency::Azurecli, "azure-cli"),
+        (Dependency::Gcloud, "google-cloud-sdk"),
+    ] {
+        let removal = uninstall(dep, MACPORTS, None).unwrap();
+        assert_eq!((programs(&removal), removal[0].note), (vec!["osascript"], Some(Note::Removing(dep))));
+        assert!(removal[0].args[1].contains(&format!("'{PORT}' -N uninstall {port}")), "{:?}", removal[0].args);
+    }
+    assert!(!uninstall(Dependency::Virtualbox, MACPORTS, Some("/x/VirtualBox.dmg")).unwrap().is_empty());
+    assert_eq!(uninstall(Dependency::Virtualbox, MACPORTS, None).unwrap_err(), Refusal::NoVirtualboxImage);
+}

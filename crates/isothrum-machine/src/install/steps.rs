@@ -91,6 +91,10 @@ pub enum Note {
     /// The tool's Homebrew formula built from source, which takes long (QEMU: its dependencies
     /// too, a quarter of an hour or more): Homebrew has no bottles for this Mac's CPU (Intel).
     BuildsFromSource(super::Dependency),
+    /// The tool installed from its MacPorts port, as root (macOS asks for the user's password):
+    /// from MacPorts' prebuilt archive where it has one for this Mac, else built here, which takes
+    /// long.
+    InstallingWithMacPorts(super::Dependency),
     /// The Azure CLI's Homebrew tap trusted (Homebrew 7 asks for it; older ones don't).
     TrustingAzureTap,
     /// The prebuilt Azure CLI cask installed (no long source build).

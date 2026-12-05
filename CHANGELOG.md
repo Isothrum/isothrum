@@ -9,6 +9,53 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [5.0.0] — 2026-12-05
+
+### Changed
+
+- **Breaking: `Packages` has a new case, `MacPorts`** (below). A match on `Packages` outside
+  Isothrum names it, or keeps a `_` arm.
+- **Breaking: `Packages`, `LinuxPackages` and `Host` are `#[non_exhaustive]`.** A package manager
+  or a field of `Host` added later is then a minor release, not a major one. Outside Isothrum a
+  match on either enum keeps a `_` arm, and a `Host` is built with the new `Host::new(os, arch,
+  packages, devices)` instead of a struct literal; its fields are read and set as before.
+
+### Added
+
+- **MacPorts as a Mac's package manager.** Homebrew has no bottles for Intel Macs any more (its
+  Tier 3), so every formula builds from source there. A Mac with MacPorts (`/opt/local/bin/port`)
+  now installs QEMU, Terraform, the Azure CLI and the Google Cloud CLI from its ports, as root
+  through macOS's administrator prompt, and Docker Desktop, Vagrant, VirtualBox and UTM from
+  their vendors' latest release for its CPU (signatures checked as before). An Intel Mac with
+  both uses MacPorts, Apple silicon Homebrew; `Packages::MacPorts`, `Packages::version_args` and
+  `host::usual_packages_on` (MacPorts on an Intel Mac) are new.
+
+- **A Hyper-V VM's published ports are in its status.** Vagrant's Hyper-V provider can't list
+  forwarded ports, so `published` stayed empty though Windows' port proxy relays each one from
+  127.0.0.1 (Isoloom sets the relays): the relays to a VM's addresses, as Hyper-V gives them, are
+  now read for its running VMs (one PowerShell read per status, no elevation), TCP.
+
+### Fixed
+
+- **A machine's screen opens while another process holds a machine of the run.** When Vagrant's
+  lock refused the status read for one machine (another Vagrant process acting on it, a status
+  poll of the app embedding Isothrum), the read named only that machine, busy, and
+  `graphical_console` or `native_console` for any other machine failed with `machine_unknown`
+  ("run ... has no machine ..."). The run's other machines stand as last read, as `status` says
+  them.
+- **Two reads of a run at once no longer read its running machines as busy.** An embedder that
+  polled a run's status from two places (a lab page and its attack box card) ran two `vagrant
+  status` together; on Hyper-V each read takes the machines' locks for longer than a refused read
+  waits, so a running machine read as busy and its screen was refused ("another process is acting
+  on it"). A runner now reads a run one read at a time. And a machine another process's lock hides
+  stands as last read for its screen: one that ran is asked of its hypervisor, which shows it
+  whatever acts on it.
+- **A member of Hyper-V Administrators is no longer asked for an administrator at every
+  operation.** A runner started from Git Bash (or with Git's `usr\bin` on its search path) ran
+  Git's GNU `whoami`, which refuses `/groups`: the account's Hyper-V rights read as unknown, and
+  every Hyper-V operation opened its elevated session, one UAC prompt each. Windows' own
+  `whoami` and `icacls` are started from `%SystemRoot%\System32`.
+
 ## [4.0.0] — 2026-12-02
 
 ### Changed

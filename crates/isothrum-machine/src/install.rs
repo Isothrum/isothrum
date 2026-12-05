@@ -400,9 +400,10 @@ pub enum Refusal {
         /// The tool.
         dependency: Dependency,
     },
-    /// Homebrew isn't installed, which a macOS install goes through.
+    /// Neither Homebrew nor MacPorts is installed, one of which a macOS install goes through.
     NoHomebrew,
-    /// Homebrew isn't installed, which this removal on macOS goes through.
+    /// Homebrew isn't installed (nor MacPorts, for what MacPorts installed), which this removal on
+    /// macOS goes through.
     HomebrewNeeded,
     /// VirtualBox's removal on macOS without its installer image, whose uninstaller it runs
     /// ([`macos::virtualbox_image`]).
@@ -447,7 +448,8 @@ impl std::fmt::Display for Refusal {
             Refusal::NotHere { dependency, os } => write!(f, "{dependency:?} doesn't run on {}", crate::host::os_name(*os)),
             Refusal::WithoutPackages { dependency } => write!(f, "{dependency:?}: this distribution has neither apt nor dnf"),
             Refusal::AptOnly { dependency } => write!(f, "{dependency:?} installs through apt only"),
-            Refusal::NoHomebrew | Refusal::HomebrewNeeded => f.write_str("Homebrew isn't installed"),
+            Refusal::NoHomebrew => f.write_str("neither Homebrew nor MacPorts is installed"),
+            Refusal::HomebrewNeeded => f.write_str("Homebrew isn't installed"),
             Refusal::WindowsFeature { dependency } => write!(f, "{dependency:?} is turned off in Windows Features"),
             Refusal::NotOnWindowsOnArm { dependency, .. } => write!(f, "{dependency:?} doesn't run on Windows on Arm"),
             Refusal::NoBuild { dependency, os, arch, why } => write!(f, "{dependency:?} isn't offered on {} {arch:?}: {why}", crate::host::os_name(*os)),

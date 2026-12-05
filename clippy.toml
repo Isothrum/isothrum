@@ -15,7 +15,7 @@ allow-indexing-slicing-in-tests = true
 # backticks): Isoloom's list, the same words in every repository; `..` keeps clippy's own list.
 doc-valid-idents = [
     "AlmaLinux", "BitLocker", "CentOS", "ConfigMap", "CSR1000v", "DigitalOcean", "ESXi", "HashiCorp",
-    "ICMPv6", "IOSv", "IOSvL2", "NetBIOS", "NetworkManager", "NitroTPM", "NVMe", "OpenRC", "OpenTofu",
+    "ICMPv6", "IOSv", "IOSvL2", "MacPorts", "NetBIOS", "NetworkManager", "NitroTPM", "NVMe", "OpenRC", "OpenTofu",
     "OrbStack", "PCIe", "SeaBIOS", "SELinux", "StefanScherer", "VirtIO", "VirtualBox", "VMware", "VNet",
     "WinFsp", "WinNAT", "WinRM", "..",
 ]
