@@ -5,8 +5,9 @@
 //! `std::env::consts` strings: an OS, CPU or package manager added is a compile error at every
 //! rule that doesn't say what it does there yet.
 //!
-//! A test builds its own (`Host { os, arch, packages, devices: Devices::under(dir) }`), so each
-//! OS's rules run on any machine.
+//! A test builds its own (`Host::new(os, arch, packages, Devices::under(dir))`), so each OS's
+//! rules run on any machine. The package managers and `Host` are `#[non_exhaustive]`: inside this
+//! crate a match still names every one, outside it keeps an arm for those added later.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -68,8 +69,10 @@ pub fn qemu_system(arch: Arch) -> &'static str {
     }
 }
 
-/// The package manager setup installs and removes tools through.
+/// The package manager setup installs and removes tools through. Open to more: one added is a
+/// minor release, so a match outside this crate keeps an arm for the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Packages {
     /// Homebrew (macOS), at this path.
     Homebrew(&'static str),
@@ -81,8 +84,9 @@ pub enum Packages {
     Linux(LinuxPackages),
 }
 
-/// A Linux distribution's package manager setup goes through.
+/// A Linux distribution's package manager setup goes through. Open to more, as [`Packages`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LinuxPackages {
     /// apt-get: Debian, Ubuntu and the distributions built on them.
     Apt,
@@ -488,8 +492,9 @@ impl Devices {
 
 /// This computer: its OS, its CPU, the package manager setup goes through here (`None`: a Mac
 /// with neither Homebrew nor MacPorts, a Linux distribution with neither apt nor dnf), and the files detection
-/// reads.
+/// reads. Open to more fields: outside this crate one is built with [`Host::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Host {
     /// The OS.
     pub os: HostOs,
@@ -502,6 +507,13 @@ pub struct Host {
 }
 
 impl Host {
+    /// A computer of this OS, CPU and package manager, whose files detection reads are `devices`
+    /// (a test's: [`Devices::under`] a directory of its own).
+    #[must_use]
+    pub fn new(os: HostOs, arch: Arch, packages: Option<Packages>, devices: Devices) -> Host {
+        Host { os, arch, packages, devices }
+    }
+
     /// This computer, its package manager looked up now: Homebrew or MacPorts where their
     /// installers put them ([`mac_packages`]); `apt-get`, else `dnf`, when it answers `--version`
     /// (through `runner`).

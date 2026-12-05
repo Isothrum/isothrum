@@ -9,6 +9,17 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [5.0.0] — 2026-12-05
+
+### Changed
+
+- **Breaking: `Packages` has a new case, `MacPorts`** (below). A match on `Packages` outside
+  Isothrum names it, or keeps a `_` arm.
+- **Breaking: `Packages`, `LinuxPackages` and `Host` are `#[non_exhaustive]`.** A package manager
+  or a field of `Host` added later is then a minor release, not a major one. Outside Isothrum a
+  match on either enum keeps a `_` arm, and a `Host` is built with the new `Host::new(os, arch,
+  packages, devices)` instead of a struct literal; its fields are read and set as before.
+
 ### Added
 
 - **MacPorts as a Mac's package manager.** Homebrew has no bottles for Intel Macs any more (its
