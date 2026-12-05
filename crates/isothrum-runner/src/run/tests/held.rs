@@ -84,27 +84,53 @@ fn another(root: &Path, fake: &Arc<FakeProcesses>) -> Runner {
     Runner::new(config).expect("a second runner")
 }
 
+/// A run's options on VirtualBox, the provider the model answers for.
+fn virtualbox() -> RunOptions {
+    RunOptions::new().with_provider(crate::Provider::Virtualbox)
+}
+
+/// The model, locked (a test that panicked holding it leaves it as it was).
+fn model(stack: &Mutex<Stack>) -> std::sync::MutexGuard<'_, Stack> {
+    stack.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Each machine's state, by name.
 fn states(status: &crate::Status) -> BTreeMap<String, MachineState> {
     status.machines.iter().map(|m| (m.name.clone(), m.state.clone())).collect()
 }
 
+/// `run` brought up, then its status read.
+async fn up_and_read(run: &crate::Running<'_>, opts: &RunOptions) -> crate::Status {
+    run.up(opts, &Recorder::new()).await.expect("up");
+    run.status_with(opts).await.expect("read once")
+}
+
+/// `run` up, the machines `attached` attached, read live once, then `web` held by another
+/// Vagrant process.
+async fn held_after_a_live_read(run: &crate::Running<'_>, opts: &RunOptions, stack: &Mutex<Stack>, attached: &[&str]) {
+    run.up(opts, &Recorder::new()).await.expect("up");
+    for name in attached {
+        run.attach(name, opts, &Recorder::new()).await.expect("attached");
+    }
+    run.status_with(opts).await.expect("read live once");
+    model(stack).held_by_another = Some("web");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_status_while_another_process_attaches_reads_the_run_as_last_read_without_asking_vagrant() {
     let (stack, fake, root, project, runner) = stack();
-    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+    let opts = virtualbox();
     let run = runner.open(&project, None).expect("opened");
-    run.up(&opts, &Recorder::new()).await.expect("up");
-    assert!(run.status_with(&opts).await.expect("status").live);
-    stack.lock().unwrap_or_else(PoisonError::into_inner).attach_takes = Duration::from_secs(600);
+    assert!(up_and_read(&run, &opts).await.live);
+    model(&stack).attach_takes = Duration::from_secs(600);
 
     let app = another(root.path(), &fake);
     let watched = app.open(&project, None).expect("opened from the app");
     let reads = async {
         tokio::time::sleep(Duration::from_secs(120)).await;
-        let before = stack.lock().unwrap_or_else(PoisonError::into_inner).reads;
+        let before = model(&stack).reads;
         let read = watched.status_with(&opts).await;
-        (read, before, stack.lock().unwrap_or_else(PoisonError::into_inner).reads)
+        (read, before, model(&stack).reads)
     };
     let events = Recorder::new();
     let (attached, (read, before, after)) = tokio::join!(run.attach("toolbox", &opts, &events), reads);
@@ -124,11 +150,9 @@ async fn a_status_while_another_process_attaches_reads_the_run_as_last_read_with
 #[tokio::test(start_paused = true)]
 async fn a_machine_another_vagrant_process_holds_reads_busy_and_its_screen_is_asked_as_last_read() {
     let (stack, _fake, _root, project, runner) = stack();
-    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+    let opts = virtualbox();
     let run = runner.open(&project, None).expect("opened");
-    run.up(&opts, &Recorder::new()).await.expect("up");
-    run.status_with(&opts).await.expect("read live once");
-    stack.lock().unwrap_or_else(PoisonError::into_inner).held_by_another = Some("web");
+    held_after_a_live_read(&run, &opts, &stack, &[]).await;
 
     let read = run.status_with(&opts).await.expect("a status Vagrant's lock refused still reads");
     assert_eq!((read.state, read.live), (RunState::Ready, false));
@@ -138,7 +162,7 @@ async fn a_machine_another_vagrant_process_holds_reads_busy_and_its_screen_is_as
         assert!(asked.as_ref().is_none_or(|e| !e.to_string().contains("another process")), "{asked:?}");
     }
 
-    stack.lock().unwrap_or_else(PoisonError::into_inner).held_by_another = None;
+    model(&stack).held_by_another = None;
     let after = run.status_with(&opts).await.expect("status");
     assert!(after.live, "{after:?}");
     isothrum_test_support::assert_every!(states(&after).into_values(), |s: &MachineState| *s != MachineState::Busy);
@@ -150,12 +174,9 @@ async fn a_machine_another_vagrant_process_holds_reads_busy_and_its_screen_is_as
 #[tokio::test(start_paused = true)]
 async fn a_machine_another_process_holds_leaves_the_others_screens_to_ask() {
     let (stack, _fake, _root, project, runner) = stack();
-    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+    let opts = virtualbox();
     let run = runner.open(&project, None).expect("opened");
-    run.up(&opts, &Recorder::new()).await.expect("up");
-    run.attach("toolbox", &opts, &Recorder::new()).await.expect("attached");
-    run.status_with(&opts).await.expect("read live once");
-    stack.lock().unwrap_or_else(PoisonError::into_inner).held_by_another = Some("web");
+    held_after_a_live_read(&run, &opts, &stack, &["toolbox"]).await;
 
     for asked in [
         run.native_console("toolbox", &opts).await.err(),
@@ -170,12 +191,11 @@ async fn a_machine_another_process_holds_leaves_the_others_screens_to_ask() {
 #[tokio::test(start_paused = true)]
 async fn a_held_status_after_a_down_shows_none_of_the_machines_that_went() {
     let (stack, fake, root, project, runner) = stack();
-    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+    let opts = virtualbox();
     let run = runner.open(&project, None).expect("opened");
-    run.up(&opts, &Recorder::new()).await.expect("up");
-    assert_eq!(run.status_with(&opts).await.expect("read once").machines.len(), 2);
+    assert_eq!(up_and_read(&run, &opts).await.machines.len(), 2);
     run.down(&opts, &Recorder::new()).await.expect("down");
-    stack.lock().unwrap_or_else(PoisonError::into_inner).up_takes = Duration::from_secs(600);
+    model(&stack).up_takes = Duration::from_secs(600);
 
     // The next start, read from the app while it brings the machines up.
     let app = another(root.path(), &fake);
@@ -199,10 +219,10 @@ async fn a_held_status_after_a_down_shows_none_of_the_machines_that_went() {
 #[tokio::test(start_paused = true)]
 async fn two_reads_of_a_run_at_once_never_meet_each_others_locks() {
     let (stack, _fake, _root, project, runner) = stack();
-    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+    let opts = virtualbox();
     let run = runner.open(&project, None).expect("opened");
     run.up(&opts, &Recorder::new()).await.expect("up");
-    stack.lock().unwrap_or_else(PoisonError::into_inner).read_takes = Duration::from_secs(15);
+    model(&stack).read_takes = Duration::from_secs(15);
 
     let (page, card, screen) = tokio::join!(run.status_with(&opts), run.status_with(&opts), run.native_console("web", &opts));
     for read in [page, card] {
