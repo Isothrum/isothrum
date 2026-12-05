@@ -42,6 +42,13 @@ pub enum Target {
         /// The cloud.
         cloud: Cloud,
     },
+    /// A public cloud's container service (AWS's ECS), through its Terraform provider and its
+    /// CLI; on AWS a console and a command go through ECS Exec, which needs the CLI's Session
+    /// Manager plugin.
+    CloudContainers {
+        /// The cloud.
+        cloud: Cloud,
+    },
     /// A Proxmox VE server, through its API: nothing but Terraform.
     Proxmox,
     /// An ESXi host, its VMs uploaded with VMware's OVF Tool.
@@ -152,6 +159,10 @@ impl Uses {
                     Some(Target::Cloud { cloud }) => {
                         needed.extend(cloud_cli(cloud).map(|dependency| Requirement::Tool { dependency }));
                     }
+                    Some(Target::CloudContainers { cloud }) => {
+                        let tools = cloud_cli(cloud).into_iter().chain(exec_plugin(cloud));
+                        needed.extend(tools.map(|dependency| Requirement::Tool { dependency }));
+                    }
                     Some(Target::Esxi) => needed.push(Requirement::Ovftool),
                     Some(Target::Proxmox) | None => {}
                 }
@@ -171,6 +182,16 @@ pub fn cloud_cli(cloud: Cloud) -> Option<Dependency> {
         Cloud::Aws => Some(Dependency::Awscli),
         Cloud::Azure => Some(Dependency::Azurecli),
         Cloud::Gcp => Some(Dependency::Gcloud),
+        _ => None,
+    }
+}
+
+/// What a cloud's container service is reached through beside its CLI, where it needs more:
+/// AWS's ECS Exec, its Session Manager plugin.
+#[must_use]
+pub fn exec_plugin(cloud: Cloud) -> Option<Dependency> {
+    match cloud {
+        Cloud::Aws => Some(Dependency::SessionManagerPlugin),
         _ => None,
     }
 }
@@ -218,6 +239,7 @@ impl Requirement {
             "vagrant" => tool(Dependency::Vagrant),
             "terraform" => tool(Dependency::Terraform),
             "aws" => tool(Dependency::Awscli),
+            "session-manager-plugin" => tool(Dependency::SessionManagerPlugin),
             "az" => tool(Dependency::Azurecli),
             "gcloud" => tool(Dependency::Gcloud),
             "ovftool" => Some(Requirement::Ovftool),

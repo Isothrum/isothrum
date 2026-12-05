@@ -144,6 +144,10 @@ pub(crate) struct Vendor {
     /// The command its install must answer, once done, where it puts no app in Applications to
     /// check (`/usr/local/aws-cli/aws --version`): the install fails unless it does.
     pub answers: Option<&'static str>,
+    /// A program its package installs outside `PATH`, linked into `/usr/local/bin` under its
+    /// own name once installed (AWS's Session Manager plugin, which its vendor's guide links
+    /// by hand).
+    pub link: Option<&'static str>,
 }
 
 /// Docker's Subscription Service Agreement, which Docker Desktop shows at its first start: its user
@@ -166,6 +170,7 @@ pub(crate) const DOCKER: Vendor = Vendor {
     payload: Payload::DockerDesktop,
     agreement: Some(DOCKER_AGREEMENT),
     answers: None,
+    link: None,
 };
 
 /// Vagrant, from HashiCorp's package in its disk image.
@@ -178,6 +183,7 @@ pub(crate) const VAGRANT: Vendor = Vendor {
     payload: Payload::Pkg(None),
     agreement: None,
     answers: None,
+    link: None,
 };
 
 /// VirtualBox, from Oracle's package in its disk image.
@@ -190,6 +196,7 @@ pub(crate) const VIRTUALBOX: Vendor = Vendor {
     payload: Payload::Pkg(Some("VirtualBox.app")),
     agreement: None,
     answers: None,
+    link: None,
 };
 
 /// UTM, its app from its disk image.
@@ -202,6 +209,7 @@ pub(crate) const UTM: Vendor = Vendor {
     payload: Payload::App("UTM.app"),
     agreement: None,
     answers: None,
+    link: None,
 };
 
 /// The AWS CLI, from Amazon's own package (one for both CPUs, notarized), never Homebrew's
@@ -216,6 +224,7 @@ pub(crate) const AWS_CLI: Vendor = Vendor {
     payload: Payload::Pkg(None),
     agreement: None,
     answers: Some("/usr/local/aws-cli/aws --version"),
+    link: None,
 };
 
 /// The install of `dep` from `vendor`'s file, downloaded by Homebrew (`brew`, when the file comes
@@ -391,9 +400,18 @@ fn signed_by(team: &str) -> String {
 /// then installed (into the Applications folder, `$3`).
 fn payload_install(vendor: &Vendor) -> String {
     let Vendor {
-        name, signer, team, payload, ..
+        name,
+        signer,
+        team,
+        payload,
+        link,
+        ..
     } = *vendor;
     let signed = signed_by(team);
+    let linked = link.map_or_else(String::new, |program| {
+        let own = program.rsplit('/').next().unwrap_or(program);
+        format!("\nmkdir -p /usr/local/bin\nln -sf '{program}' '/usr/local/bin/{own}'")
+    });
     let image_app = |app: &str| {
         format!(
             r#"a="$src/{app}"
@@ -417,7 +435,7 @@ mv "$t" "$3/{app}""#,
 [ -n "$p" ] || fail "{name}'s download has no installer package."
 pkgutil --check-signature "$p" | grep -q 'Developer ID Installer: .*({team})' || fail "{name}'s package isn't signed by {signer} ({team})."
 spctl --assess --type install "$p" || fail "macOS doesn't accept {name}'s package (not notarized)."
-installer -pkg "$p" -target /"#
+installer -pkg "$p" -target /{linked}"#
         ),
         // Its installer runs from a copy in the root-only folder, the download's quarantine mark
         // cleared once the app is checked: run from the image, which carries the mark, macOS

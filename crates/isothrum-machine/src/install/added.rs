@@ -63,7 +63,7 @@ pub fn packages(dep: Dependency, packages: LinuxPackages) -> Vec<String> {
         // With `net-tools`, whose `netstat` vagrant-vmware-desktop reads the routing table with
         // ([`crate::providers::needs::vmware_utility`]): its install brings it.
         (Dependency::VmwareUtility, LinuxPackages::Apt) => &["vagrant-vmware-utility", "net-tools"],
-        (Dependency::Awscli | Dependency::Utm | Dependency::Wsl | Dependency::Hyperv, _)
+        (Dependency::Awscli | Dependency::SessionManagerPlugin | Dependency::Utm | Dependency::Wsl | Dependency::Hyperv, _)
         | (Dependency::Azurecli | Dependency::Gcloud | Dependency::VmwareUtility, LinuxPackages::Dnf) => &[],
     };
     let helpers = dep

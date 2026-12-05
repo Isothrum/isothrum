@@ -96,6 +96,9 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, elevatio
     match dep {
         Dependency::VmwareUtility => return Ok(vec![vmware_utility::mac_install(arch, elevation)]),
         Dependency::Awscli => return Ok(vec![mac_image::install(None, dep, &mac_image::AWS_CLI, arch, elevation)?]),
+        Dependency::SessionManagerPlugin => {
+            return Ok(vec![mac_image::install(None, dep, &super::session_manager::PACKAGE, arch, elevation)?]);
+        }
         _ => {}
     }
     let brew = match mac(packages, Refusal::NoHomebrew)? {
@@ -125,7 +128,7 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, elevatio
                 Arch::Arm64 => Note::QemuUpdatingHomebrewFirst,
             },
         )],
-        Dependency::Libvirt | Dependency::Wsl | Dependency::Hyperv | Dependency::VmwareUtility | Dependency::Awscli => {
+        Dependency::Libvirt | Dependency::Wsl | Dependency::Hyperv | Dependency::VmwareUtility | Dependency::Awscli | Dependency::SessionManagerPlugin => {
             return Err(Refusal::NotHere {
                 dependency: dep,
                 os: HostOs::Macos,
@@ -225,6 +228,7 @@ pub fn uninstall(dep: Dependency, packages: Option<Packages>, virtualbox: Option
         Dependency::Terraform => vec![step(brew()?, &["uninstall", "hashicorp/tap/terraform"])],
         Dependency::Qemu => vec![step(brew()?, &["uninstall", "qemu"])],
         Dependency::Awscli => vec![admin(AWS_CLI_REMOVAL, dep, "the AWS CLI")],
+        Dependency::SessionManagerPlugin => vec![admin(super::session_manager::MAC_REMOVAL, dep, "the Session Manager plugin")],
         Dependency::Gcloud => vec![step(brew()?, &["uninstall", "--cask", "google-cloud-sdk"])],
         Dependency::Azurecli => vec![step(brew()?, &["uninstall", "--cask", "azure-cli-preview"])],
         // Installed from the vendors' own packages: removed the way their uninstallers do.

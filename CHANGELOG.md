@@ -9,6 +9,29 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `Dependency` has a new case, `SessionManagerPlugin`** (`session-manager-plugin` on
+  the wire): the AWS CLI's Session Manager plugin, which ECS Exec needs. A match on `Dependency`
+  outside Isothrum names it. A setup installs it on macOS (AWS's own signed package, linked
+  onto `PATH`) and on Windows (winget's `Amazon.SessionManagerPlugin`); on Linux AWS ships it
+  outside any repository, so it is its user's, from AWS's page.
+
+### Added
+
+- **A Terraform module's ECS services are machines.** Each managed `aws_ecs_service` is a
+  machine named after its resource, its running task reached through ECS Exec: `exec` and
+  `console` run `aws ecs execute-command` there instead of `ssh`. The container is the one
+  `<machine>/<container>` names, else the module's `containers` output's, else the one named
+  like the service. ECS Exec gives no exit status back and ends a session when its input ends:
+  a command is handed over encoded, prints its status last, and its call's input is held open
+  until it ends ([the module contract](docs/reference/terraform.md)).
+- **`Target::CloudContainers { cloud }`**: a cloud's container service. On AWS it needs the CLI
+  and its Session Manager plugin; a run that fails for want of the plugin names its requirement
+  (`Requirement::for_program("session-manager-plugin")`).
+- **`ProcessSpec::held_stdin`**: a tool's input a pipe kept open, with nothing written to it,
+  until it exits, for a tool that ends its work when its input ends.
+
 ## [5.0.0] — 2026-12-05
 
 ### Changed
