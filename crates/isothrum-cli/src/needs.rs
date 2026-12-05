@@ -120,6 +120,7 @@ fn tool_name(dependency: Dependency) -> &'static str {
         Dependency::Utm => "UTM",
         Dependency::Libvirt => "libvirt",
         Dependency::Awscli => "the AWS CLI",
+        Dependency::SessionManagerPlugin => "the AWS CLI's Session Manager plugin",
         Dependency::Azurecli => "the Azure CLI",
         Dependency::Gcloud => "the Google Cloud CLI",
         Dependency::Wsl => "WSL 2",
@@ -233,7 +234,7 @@ mod tests {
             "install with `winget install Docker.DockerDesktop` (Windows asks for an administrator's approval; Docker Desktop shows the Docker Subscription Service Agreement when it first starts; accept it there: https://www.docker.com/legal/docker-subscription-service-agreement/)"
         );
         let refused = plan_text(&Plan::Refused(Refusal::NoHomebrew));
-        assert_eq!(refused, "no install here: Homebrew isn't installed");
+        assert_eq!(refused, "no install here: neither Homebrew nor MacPorts is installed");
     }
 
     #[test]
@@ -280,11 +281,11 @@ mod tests {
 
     /// A Windows computer on x86-64.
     fn windows() -> isothrum_machine::Host {
-        isothrum_machine::Host {
-            os: isothrum_machine::HostOs::Windows,
-            arch: isothrum_machine::Arch::Amd64,
-            packages: None,
-            devices: isothrum_machine::host::Devices::under(std::path::Path::new("/nonexistent")),
-        }
+        isothrum_machine::Host::new(
+            isothrum_machine::HostOs::Windows,
+            isothrum_machine::Arch::Amd64,
+            None,
+            isothrum_machine::host::Devices::under(std::path::Path::new("/nonexistent")),
+        )
     }
 }

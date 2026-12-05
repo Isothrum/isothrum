@@ -27,6 +27,8 @@ use std::path::PathBuf;
 pub(crate) use docker_context::DockerContext;
 pub(crate) use elevated::{DECLINED, Elevated, once as elevated_once};
 pub use elevated::{HyperVRights, may_manage_hyperv};
+#[cfg(windows)]
+pub(crate) use shim::system_tool;
 pub use system::SystemProcesses;
 pub(crate) use tail::Tail;
 
@@ -56,6 +58,11 @@ pub struct ProcessSpec {
     pub env: Vec<(String, String)>,
     /// A file piped into its standard input (default: none).
     pub stdin: Option<PathBuf>,
+    /// Its standard input is a pipe kept open, with nothing written to it, until it exits, when
+    /// no `stdin` file is given (default: the null device, which ends at once): for a tool that
+    /// ends what it does when its input ends (the Session Manager plugin of `aws ecs
+    /// execute-command`).
+    pub held_stdin: bool,
     /// The folder the tool is recorded in while it runs (its process group; its process tree on
     /// Windows), so the next operation can end it if the process that started it is killed first
     /// (default: not recorded). An operation's tools are recorded in the run's state folder.

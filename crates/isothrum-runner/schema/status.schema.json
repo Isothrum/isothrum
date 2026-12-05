@@ -241,6 +241,11 @@
           "type": "string"
         },
         {
+          "const": "server_full",
+          "description": "The Proxmox VE node the run's VMs go on hasn't the memory free for the VMs a step would\nmake (their guests' memory and QEMU's share): refused before any is made.",
+          "type": "string"
+        },
+        {
           "const": "corrupt",
           "description": "A file of the runner's own (a record, a ledger entry) is there but isn't what it wrote:\nnot JSON, or another version's shape.",
           "type": "string"

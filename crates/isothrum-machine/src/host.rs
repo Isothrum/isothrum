@@ -5,8 +5,9 @@
 //! `std::env::consts` strings: an OS, CPU or package manager added is a compile error at every
 //! rule that doesn't say what it does there yet.
 //!
-//! A test builds its own (`Host { os, arch, packages, devices: Devices::under(dir) }`), so each
-//! OS's rules run on any machine.
+//! A test builds its own (`Host::new(os, arch, packages, Devices::under(dir))`), so each OS's
+//! rules run on any machine. The package managers and `Host` are `#[non_exhaustive]`: inside this
+//! crate a match still names every one, outside it keeps an arm for those added later.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -39,13 +40,23 @@ pub fn os_name(os: HostOs) -> &'static str {
 }
 
 /// The package manager setup installs through on `os` when the machine has it: the one to name
-/// when it is missing (Linux's first, apt).
+/// when it is missing (Linux's first, apt). On macOS, Apple silicon's ([`usual_packages_on`]
+/// names Intel's).
 #[must_use]
 pub fn usual_packages(os: HostOs) -> &'static str {
-    match os {
-        HostOs::Macos => "Homebrew",
-        HostOs::Windows => "winget",
-        HostOs::Linux => "apt",
+    usual_packages_on(os, Arch::Arm64)
+}
+
+/// The package manager to name when `os` on the CPU `arch` has none: on an Intel Mac MacPorts,
+/// whose binary archives still cover it (Homebrew has no bottles there any more: its Tier 3);
+/// elsewhere [`usual_packages`]'s.
+#[must_use]
+pub fn usual_packages_on(os: HostOs, arch: Arch) -> &'static str {
+    match (os, arch) {
+        (HostOs::Macos, Arch::Amd64) => "MacPorts",
+        (HostOs::Macos, Arch::Arm64) => "Homebrew",
+        (HostOs::Windows, _) => "winget",
+        (HostOs::Linux, _) => "apt",
     }
 }
 
@@ -58,19 +69,24 @@ pub fn qemu_system(arch: Arch) -> &'static str {
     }
 }
 
-/// The package manager setup installs and removes tools through.
+/// The package manager setup installs and removes tools through. Open to more: one added is a
+/// minor release, so a match outside this crate keeps an arm for the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Packages {
     /// Homebrew (macOS), at this path.
     Homebrew(&'static str),
+    /// MacPorts (macOS), its `port` at this path.
+    MacPorts(&'static str),
     /// winget (Windows).
     Winget,
     /// A Linux distribution's.
     Linux(LinuxPackages),
 }
 
-/// A Linux distribution's package manager setup goes through.
+/// A Linux distribution's package manager setup goes through. Open to more, as [`Packages`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LinuxPackages {
     /// apt-get: Debian, Ubuntu and the distributions built on them.
     Apt,
@@ -79,25 +95,37 @@ pub enum LinuxPackages {
 }
 
 impl Packages {
-    /// Its name (`Homebrew`, `winget`, `apt`, `dnf`).
+    /// Its name (`Homebrew`, `MacPorts`, `winget`, `apt`, `dnf`).
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Packages::Homebrew(_) => "Homebrew",
+            Packages::MacPorts(_) => "MacPorts",
             Packages::Winget => "winget",
             Packages::Linux(LinuxPackages::Apt) => "apt",
             Packages::Linux(LinuxPackages::Dnf) => "dnf",
         }
     }
 
-    /// The program that answers its `--version`.
+    /// The program that answers its version ([`Packages::version_args`]).
     #[must_use]
     pub fn program(self) -> &'static str {
         match self {
             Packages::Homebrew(brew) => brew,
+            Packages::MacPorts(port) => port,
             Packages::Winget => "winget",
             Packages::Linux(LinuxPackages::Apt) => "apt-get",
             Packages::Linux(LinuxPackages::Dnf) => "dnf",
+        }
+    }
+
+    /// The arguments its program answers its version to: `--version`, but MacPorts' `port version`
+    /// (`port --version` is an error).
+    #[must_use]
+    pub fn version_args(self) -> &'static [&'static str] {
+        match self {
+            Packages::MacPorts(_) => &["version"],
+            Packages::Homebrew(_) | Packages::Winget | Packages::Linux(_) => &["--version"],
         }
     }
 
@@ -106,13 +134,28 @@ impl Packages {
     pub fn linux(self) -> Option<LinuxPackages> {
         match self {
             Packages::Linux(packages) => Some(packages),
-            Packages::Homebrew(_) | Packages::Winget => None,
+            Packages::Homebrew(_) | Packages::MacPorts(_) | Packages::Winget => None,
         }
     }
 }
 
 /// Where Homebrew's installer puts it: Apple silicon's, then Intel's.
 const HOMEBREW: [&str; 2] = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
+
+/// Where MacPorts' installer puts its `port`.
+const MACPORTS: &str = "/opt/local/bin/port";
+
+/// The Mac's package manager on the CPU `arch`, `exists` saying which of their paths are there:
+/// on an Intel Mac MacPorts first (Homebrew builds every formula from source there), on Apple
+/// silicon Homebrew first; either one when it is the only one.
+fn mac_packages(arch: Arch, exists: impl Fn(&str) -> bool) -> Option<Packages> {
+    let homebrew = HOMEBREW.into_iter().find(|brew| exists(brew)).map(Packages::Homebrew);
+    let macports = exists(MACPORTS).then_some(Packages::MacPorts(MACPORTS));
+    match arch {
+        Arch::Amd64 => macports.or(homebrew),
+        Arch::Arm64 => homebrew.or(macports),
+    }
+}
 
 /// The files and the one local service detection reads instead of running a tool: each a path a
 /// test points into a folder of its own ([`Devices::under`]), so no test reads the machine running
@@ -448,9 +491,10 @@ impl Devices {
 }
 
 /// This computer: its OS, its CPU, the package manager setup goes through here (`None`: a Mac
-/// without Homebrew, a Linux distribution with neither apt nor dnf), and the files detection
-/// reads.
+/// with neither Homebrew nor MacPorts, a Linux distribution with neither apt nor dnf), and the files detection
+/// reads. Open to more fields: outside this crate one is built with [`Host::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Host {
     /// The OS.
     pub os: HostOs,
@@ -463,18 +507,27 @@ pub struct Host {
 }
 
 impl Host {
-    /// This computer, its package manager looked up now: Homebrew where its installer puts it;
-    /// `apt-get`, else `dnf`, when it answers `--version` (through `runner`).
+    /// A computer of this OS, CPU and package manager, whose files detection reads are `devices`
+    /// (a test's: [`Devices::under`] a directory of its own).
+    #[must_use]
+    pub fn new(os: HostOs, arch: Arch, packages: Option<Packages>, devices: Devices) -> Host {
+        Host { os, arch, packages, devices }
+    }
+
+    /// This computer, its package manager looked up now: Homebrew or MacPorts where their
+    /// installers put them (`mac_packages`); `apt-get`, else `dnf`, when it answers `--version`
+    /// (through `runner`).
     pub async fn here(runner: &dyn ProcessRunner) -> Host {
         let os = this_host();
+        let arch = this_arch();
         let packages = match os {
-            HostOs::Macos => HOMEBREW.into_iter().find(|brew| Path::new(brew).exists()).map(Packages::Homebrew),
+            HostOs::Macos => mac_packages(arch, |path| Path::new(path).exists()),
             HostOs::Windows => Some(Packages::Winget),
             HostOs::Linux => linux_packages(runner).await.map(Packages::Linux),
         };
         Host {
             os,
-            arch: this_arch(),
+            arch,
             packages,
             devices: Devices::here(os),
         }
@@ -528,6 +581,7 @@ mod tests {
     fn each_package_manager_names_its_program() {
         let all = [
             Packages::Homebrew("/opt/homebrew/bin/brew"),
+            Packages::MacPorts("/opt/local/bin/port"),
             Packages::Winget,
             Packages::Linux(LinuxPackages::Apt),
             Packages::Linux(LinuxPackages::Dnf),
@@ -537,11 +591,47 @@ mod tests {
             named,
             [
                 ("Homebrew", "/opt/homebrew/bin/brew", None),
+                ("MacPorts", "/opt/local/bin/port", None),
                 ("winget", "winget", None),
                 ("apt", "apt-get", Some(LinuxPackages::Apt)),
                 ("dnf", "dnf", Some(LinuxPackages::Dnf)),
             ]
         );
+    }
+
+    #[test]
+    fn only_macports_answers_its_version_to_a_word_of_its_own() {
+        assert_eq!(Packages::MacPorts("/opt/local/bin/port").version_args(), ["version"]);
+        for packages in [
+            Packages::Homebrew("/opt/homebrew/bin/brew"),
+            Packages::Winget,
+            Packages::Linux(LinuxPackages::Dnf),
+        ] {
+            assert_eq!(packages.version_args(), ["--version"], "{packages:?}");
+        }
+    }
+
+    #[test]
+    fn an_intel_mac_names_macports_when_it_has_no_package_manager_and_apple_silicon_homebrew() {
+        assert_eq!(usual_packages_on(HostOs::Macos, Arch::Amd64), "MacPorts");
+        assert_eq!(usual_packages_on(HostOs::Macos, Arch::Arm64), "Homebrew");
+        for arch in ALL_ARCHES.iter().copied() {
+            assert_eq!(usual_packages_on(HostOs::Windows, arch), "winget");
+            assert_eq!(usual_packages_on(HostOs::Linux, arch), "apt");
+        }
+    }
+
+    #[test]
+    fn a_mac_prefers_macports_on_intel_and_homebrew_on_apple_silicon_and_takes_either_alone() {
+        let has = |paths: &'static [&'static str]| move |path: &str| paths.contains(&path);
+        let both = has(&["/usr/local/bin/brew", "/opt/local/bin/port"]);
+        assert_eq!(mac_packages(Arch::Amd64, both), Some(Packages::MacPorts("/opt/local/bin/port")));
+        assert_eq!(mac_packages(Arch::Arm64, both), Some(Packages::Homebrew("/usr/local/bin/brew")));
+        let ports = has(&["/opt/local/bin/port"]);
+        assert_eq!(mac_packages(Arch::Arm64, ports), Some(Packages::MacPorts("/opt/local/bin/port")));
+        let brew = has(&["/opt/homebrew/bin/brew"]);
+        assert_eq!(mac_packages(Arch::Amd64, brew), Some(Packages::Homebrew("/opt/homebrew/bin/brew")));
+        assert_eq!(mac_packages(Arch::Amd64, has(&[])), None);
     }
 
     #[test]
@@ -653,7 +743,7 @@ mod tests {
         assert_eq!((host.os, host.arch), (this_host(), this_arch()));
         assert_eq!(host.devices, Devices::here(this_host()));
         match (host.os, host.packages) {
-            (HostOs::Macos, None | Some(Packages::Homebrew(_)))
+            (HostOs::Macos, None | Some(Packages::Homebrew(_) | Packages::MacPorts(_)))
             | (HostOs::Windows, Some(Packages::Winget))
             | (HostOs::Linux, Some(Packages::Linux(LinuxPackages::Apt))) => {}
             other => panic!("{other:?}"),

@@ -58,8 +58,16 @@ pub(super) fn spawn(mut launch: Launch) -> io::Result<Box<dyn ChildWrapper>> {
     let vars = win_command::environment(std::env::vars_os(), &launch.env);
     let program = win_command::resolve(&launch.program, win_command::path_of(&vars), std::path::Path::is_file)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{} isn't on PATH", launch.program)))?;
+    // With `held_stdin`, the write end of its input's pipe stays with the child's handle, which
+    // lives until it is waited for.
+    let mut held = None;
     let stdin: OwnedHandle = match launch.stdin.take() {
         Some(file) => file.into(),
+        None if launch.held_stdin => {
+            let (read, write) = std::io::pipe()?;
+            held = Some(ChildStdin::from_std(std::process::ChildStdin::from(OwnedHandle::from(write)))?);
+            read.into()
+        }
         None => std::fs::File::open("NUL")?.into(),
     };
     let (stdout, stdout_end) = std::io::pipe()?;
@@ -74,7 +82,7 @@ pub(super) fn spawn(mut launch: Launch) -> io::Result<Box<dyn ChildWrapper>> {
         job: created.job,
         stdout: Some(ChildStdout::from_std(std::process::ChildStdout::from(OwnedHandle::from(stdout)))?),
         stderr: Some(ChildStderr::from_std(std::process::ChildStderr::from(OwnedHandle::from(stderr)))?),
-        stdin: None,
+        stdin: held,
         exited: None,
     }))
 }

@@ -19,18 +19,59 @@
 //!   source, which its step says ([`Note::BuildsFromSource`]); a failed build fails the install.
 //! - The Azure CLI, the Google Cloud CLI: Homebrew's casks of their vendor's builds (their only
 //!   macOS ones). Their Python is a formula, built from source on an Intel Mac that lacks it.
+//!
+//! A Mac with MacPorts instead (an Intel Mac's usual one: [`crate::host::usual_packages_on`])
+//! installs the apps and Vagrant from their vendors' own addresses (`mac_image::Direct`: MacPorts
+//! has none of them), and Terraform, QEMU, the Azure CLI and the Google Cloud CLI from MacPorts'
+//! ports, which install as root (macOS's administrator prompt) from its prebuilt archives where it
+//! has them.
 
 use crate::context::Context;
 use crate::host::{Arch, HostOs, Packages};
 use crate::install::steps::{Note, Step, step};
 use crate::install::{Dependency, Elevation, Refusal, mac_image, vmware_utility};
 
-/// Homebrew's path, when the host has it; why not, as `refusal` says, else.
-fn homebrew(packages: Option<Packages>, refusal: Refusal) -> Result<&'static str, Refusal> {
+/// The Mac's package manager, which its installs go through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mac {
+    /// Homebrew's `brew`, at this path.
+    Brew(&'static str),
+    /// MacPorts' `port`, at this path.
+    Ports(&'static str),
+}
+
+/// The host's package manager, when it has one; why not, as `refusal` says, else.
+fn mac(packages: Option<Packages>, refusal: Refusal) -> Result<Mac, Refusal> {
     match packages {
-        Some(Packages::Homebrew(brew)) => Ok(brew),
+        Some(Packages::Homebrew(brew)) => Ok(Mac::Brew(brew)),
+        Some(Packages::MacPorts(port)) => Ok(Mac::Ports(port)),
         _ => Err(refusal),
     }
+}
+
+/// The MacPorts port each tool MacPorts installs comes from, and the tool's name.
+fn port_of(dep: Dependency) -> Option<(&'static str, &'static str)> {
+    match dep {
+        Dependency::Terraform => Some(("terraform", "Terraform")),
+        Dependency::Qemu => Some(("qemu", "QEMU")),
+        Dependency::Azurecli => Some(("azure-cli", "the Azure CLI")),
+        Dependency::Gcloud => Some(("google-cloud-sdk", "the Google Cloud CLI")),
+        _ => None,
+    }
+}
+
+/// The install of `dep` (`tool`) from MacPorts' `port` (its port `name`), as root `elevation`'s way: its
+/// ports tree updated first, best-effort (an old tree doesn't know the latest versions, but a
+/// failed update never blocks the install), then the port, from MacPorts' prebuilt archive when it
+/// has one for this Mac, else built here.
+fn port_install(port: &str, dep: Dependency, (name, tool): (&str, &str), elevation: Elevation) -> Step {
+    let root = format!("'{port}' -N selfupdate || echo 'MacPorts was not updated; continuing with the install.'\n'{port}' -N install {name}");
+    let prompt = mac_image::admin_prompt(&format!("install {tool}"), "install it with MacPorts");
+    let elevated = mac_image::as_administrator(elevation, &format!("Installing {tool} with MacPorts"), &prompt, &[]);
+    let users = format!("set -e\n{elevated}");
+    let mut step = step("sh", &["-c", &users, "sh", &root]);
+    step.note = Some(Note::InstallingWithMacPorts(dep));
+    step
 }
 
 /// A step that runs `script` with `sh -c`, `note` said before it.
@@ -47,17 +88,24 @@ fn sh(script: &str, note: Note) -> Step {
 ///
 /// # Errors
 ///
-/// [`Refusal::NotHere`] for what doesn't run on macOS, [`Refusal::NoHomebrew`] without Homebrew.
+/// [`Refusal::NotHere`] for what doesn't run on macOS, [`Refusal::NoHomebrew`] without Homebrew
+/// or MacPorts.
 pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, elevation: Elevation) -> Result<Vec<Step>, Refusal> {
     dep.runs_here(HostOs::Macos)?;
     // The vendors' own packages, downloaded from them: need no Homebrew.
     match dep {
         Dependency::VmwareUtility => return Ok(vec![vmware_utility::mac_install(arch, elevation)]),
-        Dependency::Awscli => return Ok(vec![mac_image::install(None, dep, &mac_image::AWS_CLI, elevation)?]),
+        Dependency::Awscli => return Ok(vec![mac_image::install(None, dep, &mac_image::AWS_CLI, arch, elevation)?]),
+        Dependency::SessionManagerPlugin => {
+            return Ok(vec![mac_image::install(None, dep, &super::session_manager::PACKAGE, arch, elevation)?]);
+        }
         _ => {}
     }
-    let brew = homebrew(packages, Refusal::NoHomebrew)?;
-    let vendor = |vendor: &mac_image::Vendor| mac_image::install(Some(brew), dep, vendor, elevation).map(|step| vec![step]);
+    let brew = match mac(packages, Refusal::NoHomebrew)? {
+        Mac::Brew(brew) => brew,
+        Mac::Ports(port) => return ports_install(port, dep, arch, elevation),
+    };
+    let vendor = |vendor: &mac_image::Vendor| mac_image::install(Some(brew), dep, vendor, arch, elevation).map(|step| vec![step]);
     Ok(match dep {
         // The apps and Vagrant: their vendor's disk image or package, as an administrator (Docker
         // Desktop's brings the docker CLI and Compose).
@@ -80,7 +128,7 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, elevatio
                 Arch::Arm64 => Note::QemuUpdatingHomebrewFirst,
             },
         )],
-        Dependency::Libvirt | Dependency::Wsl | Dependency::Hyperv | Dependency::VmwareUtility | Dependency::Awscli => {
+        Dependency::Libvirt | Dependency::Wsl | Dependency::Hyperv | Dependency::VmwareUtility | Dependency::Awscli | Dependency::SessionManagerPlugin => {
             return Err(Refusal::NotHere {
                 dependency: dep,
                 os: HostOs::Macos,
@@ -103,6 +151,25 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, elevatio
         }
         Dependency::Gcloud => vec![step(brew, &["install", "--cask", "google-cloud-sdk"])],
     })
+}
+
+/// The install of `dep` on a Mac with MacPorts (`port`): the apps and Vagrant from their vendors'
+/// own addresses, the rest from MacPorts' ports.
+fn ports_install(port: &str, dep: Dependency, arch: Arch, elevation: Elevation) -> Result<Vec<Step>, Refusal> {
+    let vendor = |vendor: &mac_image::Vendor| mac_image::install(None, dep, vendor, arch, elevation).map(|step| vec![step]);
+    match dep {
+        Dependency::Docker => vendor(&mac_image::DOCKER),
+        Dependency::Vagrant => vendor(&mac_image::VAGRANT),
+        Dependency::Virtualbox => vendor(&mac_image::VIRTUALBOX),
+        Dependency::Utm => vendor(&mac_image::UTM),
+        _ => match port_of(dep) {
+            Some(named) => Ok(vec![port_install(port, dep, named, elevation)]),
+            None => Err(Refusal::NotHere {
+                dependency: dep,
+                os: HostOs::Macos,
+            }),
+        },
+    }
 }
 
 /// A shell script run with macOS's administrator prompt (the same dialog an installer shows).
@@ -140,21 +207,28 @@ const VMWARE_UTILITY_REMOVAL: &str = "/opt/vagrant-vmware-desktop/bin/vagrant-vm
 /// then the package's receipt.
 const AWS_CLI_REMOVAL: &str = "for l in /usr/local/bin/aws /usr/local/bin/aws_completer; do case \"$(readlink \"$l\")\" in /usr/local/aws-cli/*) rm -f \"$l\" ;; esac; done; rm -rf /usr/local/aws-cli && (pkgutil --forget com.amazon.aws.cli2 || true)";
 
-/// The removal of `dep` on macOS: Homebrew's own packages, or the vendor's uninstaller. Only
-/// Homebrew's packages (and VirtualBox's installer image, which Homebrew keeps:
-/// [`virtualbox_image`]) need Homebrew: a tool installed from its vendor's package is removed
-/// without it.
+/// The removal of `dep` on macOS: Homebrew's or MacPorts' own packages, or the vendor's
+/// uninstaller. Only their packages (and VirtualBox's installer image, which Homebrew keeps or is
+/// downloaded again: [`virtualbox_image`]) need one of them: a tool installed from its vendor's
+/// package is removed without it.
 ///
 /// # Errors
 ///
 /// [`Refusal::NotHere`], [`Refusal::HomebrewNeeded`], or [`Refusal::NoVirtualboxImage`] for
 /// VirtualBox without its installer image.
 pub fn uninstall(dep: Dependency, packages: Option<Packages>, virtualbox: Option<&str>) -> Result<Vec<Step>, Refusal> {
-    let brew = || homebrew(packages, Refusal::HomebrewNeeded);
+    if let (Ok(Mac::Ports(port)), Some((name, tool))) = (mac(packages, Refusal::HomebrewNeeded), port_of(dep)) {
+        return Ok(vec![admin(&format!("'{port}' -N uninstall {name}"), dep, tool)]);
+    }
+    let brew = || match mac(packages, Refusal::HomebrewNeeded)? {
+        Mac::Brew(brew) => Ok(brew),
+        Mac::Ports(_) => Err(Refusal::HomebrewNeeded),
+    };
     Ok(match dep {
         Dependency::Terraform => vec![step(brew()?, &["uninstall", "hashicorp/tap/terraform"])],
         Dependency::Qemu => vec![step(brew()?, &["uninstall", "qemu"])],
         Dependency::Awscli => vec![admin(AWS_CLI_REMOVAL, dep, "the AWS CLI")],
+        Dependency::SessionManagerPlugin => vec![admin(super::session_manager::MAC_REMOVAL, dep, "the Session Manager plugin")],
         Dependency::Gcloud => vec![step(brew()?, &["uninstall", "--cask", "google-cloud-sdk"])],
         Dependency::Azurecli => vec![step(brew()?, &["uninstall", "--cask", "azure-cli-preview"])],
         // Installed from the vendors' own packages: removed the way their uninstallers do.
@@ -164,7 +238,7 @@ pub fn uninstall(dep: Dependency, packages: Option<Packages>, virtualbox: Option
             "Vagrant",
         )],
         Dependency::Virtualbox => {
-            brew()?;
+            mac(packages, Refusal::HomebrewNeeded)?;
             let image = virtualbox.ok_or(Refusal::NoVirtualboxImage)?;
             vec![admin(&virtualbox_uninstall(image), dep, "VirtualBox")]
         }
@@ -206,6 +280,44 @@ fn virtualbox_image_from(out: &str) -> Option<String> {
     // Homebrew names it `….dmg`, in lower case: anything else isn't its installer image.
     let is_dmg = std::path::Path::new(path).extension().is_some_and(|e| e == "dmg");
     (!path.is_empty() && is_dmg && !path.contains(['\'', '"', '\n'])).then(|| path.to_owned())
+}
+
+/// The VirtualBox installer image the removal runs its uninstaller from, as the user, before the
+/// administrator's step (as root, `~` isn't the user's home): with Homebrew ([`Packages::Homebrew`])
+/// the one it has, fetched again first (Homebrew drops the download once the cask moves on, which
+/// it does often); with MacPorts, Oracle's latest for this Mac's CPU (`arch`), downloaded into
+/// `folder`.
+///
+/// # Errors
+///
+/// [`ImageMissing`]: why there is none.
+pub async fn virtualbox_image_with(
+    cx: &Context,
+    packages: Packages,
+    arch: Arch,
+    folder: &std::path::Path,
+    on_line: &mut (dyn FnMut(&str) + Send),
+) -> Result<String, ImageMissing> {
+    match packages {
+        Packages::Homebrew(brew) => return virtualbox_image(cx, brew, on_line).await,
+        Packages::MacPorts(_) => {}
+        Packages::Winget | Packages::Linux(_) => return Err(ImageMissing::Unsaid),
+    }
+    let image = folder.join("VirtualBox.dmg");
+    let path = image
+        .to_str()
+        .filter(|p| !p.contains(['\'', '"', '\n']))
+        .ok_or(ImageMissing::Unsaid)?
+        .to_owned();
+    std::fs::create_dir_all(folder).map_err(|why| ImageMissing::Failed(super::StepFailed::NotStarted(why.to_string())))?;
+    let download = mac_image::virtualbox_download(arch, &path);
+    super::run_steps(cx, &[step("sh", &["-c", &download])], on_line)
+        .await
+        .map_err(ImageMissing::Failed)?;
+    if !image.is_file() {
+        return Err(ImageMissing::NotThere(path));
+    }
+    Ok(path)
 }
 
 /// The VirtualBox installer image Homebrew (`brew`) has, fetched again first as the user: Homebrew

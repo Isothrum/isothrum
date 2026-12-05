@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::context::Context;
-use crate::host::{Packages, usual_packages};
+use crate::host::{Packages, usual_packages_on};
 
 pub mod ovftool;
 
@@ -103,7 +103,7 @@ pub async fn cloud_clis(cx: &Context) -> CloudClis {
 #[cfg_attr(any(test, feature = "ts-rs"), derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PackageManager {
-    /// Its name: `Homebrew`, `winget`, `apt` or `dnf`.
+    /// Its name: `Homebrew`, `MacPorts`, `winget`, `apt` or `dnf`.
     pub name: String,
     /// Whether it answered its version probe.
     pub installed: bool,
@@ -112,28 +112,29 @@ pub struct PackageManager {
 }
 
 /// The context's host's package manager ([`crate::Host::packages`]) and whether it answers its
-/// `--version`; when the host has none, the one its OS usually has ([`usual_packages`]), not
+/// version probe ([`Packages::version_args`]); when the host has none, the one its OS on its CPU
+/// usually has ([`usual_packages_on`]), not
 /// installed. One that started but ran out of the probe's time is installed, its version unsaid:
 /// winget's first run in a session can take that long (Windows starts its App Installer package),
 /// and a setup would otherwise send the user to the Store for a winget they have.
 pub async fn package_manager(cx: &Context) -> PackageManager {
     let (answer, slow) = match cx.host.packages {
-        Some(packages) => match cx.probe(packages.program(), &["--version"]).await {
+        Some(packages) => match cx.probe(packages.program(), packages.version_args()).await {
             Ok(captured) => (captured.output().ok(), false),
             Err(unanswered) => (None, unanswered.tool_is_there()),
         },
         None => (None, false),
     };
-    let mut found = package_manager_of(cx.host.packages, cx.host.os, answer.as_deref());
+    let mut found = package_manager_of(cx.host.packages, cx.host.os, cx.host.arch, answer.as_deref());
     found.installed |= slow;
     found
 }
 
-/// The package manager `packages` (else `os`'s usual one), given its `--version` output when it
-/// answered.
-fn package_manager_of(packages: Option<Packages>, os: crate::HostOs, answer: Option<&str>) -> PackageManager {
+/// The package manager `packages` (else the usual one of `os` on the CPU `arch`), given its
+/// version output when it answered.
+fn package_manager_of(packages: Option<Packages>, os: crate::HostOs, arch: crate::Arch, answer: Option<&str>) -> PackageManager {
     PackageManager {
-        name: packages.map_or(usual_packages(os), Packages::name).to_owned(),
+        name: packages.map_or(usual_packages_on(os, arch), Packages::name).to_owned(),
         installed: answer.is_some(),
         version: answer.and_then(first_line),
     }

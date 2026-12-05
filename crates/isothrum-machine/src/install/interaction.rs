@@ -171,7 +171,7 @@ pub fn interactions(dep: Dependency, host: &Host, elevation: Elevation, user: Op
 fn macos(dep: Dependency, arch: Arch, admin: Option<Interaction>) -> Vec<Option<Interaction>> {
     match dep {
         Dependency::Docker => vec![admin, Some(DOCKER_AGREEMENT)],
-        Dependency::Vagrant | Dependency::Utm | Dependency::VmwareUtility | Dependency::Awscli => vec![admin],
+        Dependency::Vagrant | Dependency::Utm | Dependency::VmwareUtility | Dependency::Awscli | Dependency::SessionManagerPlugin => vec![admin],
         // On an Intel Mac VirtualBox's drivers are kernel extensions, which macOS blocks until
         // allowed and loads at the next restart; on Apple silicon it needs none.
         Dependency::Virtualbox => match arch {
@@ -206,7 +206,12 @@ fn windows(dep: Dependency) -> Vec<Option<Interaction>> {
         // HashiCorp's MSI asks for a restart to finish (its manifest's 3010); the Windows features
         // start at the next one.
         Dependency::Vagrant | Dependency::Wsl | Dependency::Hyperv => vec![uac, Some(Interaction::Restart)],
-        Dependency::Virtualbox | Dependency::Awscli | Dependency::Azurecli | Dependency::Gcloud | Dependency::VmwareUtility => vec![uac],
+        Dependency::Virtualbox
+        | Dependency::Awscli
+        | Dependency::SessionManagerPlugin
+        | Dependency::Azurecli
+        | Dependency::Gcloud
+        | Dependency::VmwareUtility => vec![uac],
         // Terraform: a portable zip winget unpacks for the user. The rest isn't on Windows.
         Dependency::Terraform | Dependency::Qemu | Dependency::Utm | Dependency::Libvirt => Vec::new(),
     }

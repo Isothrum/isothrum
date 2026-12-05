@@ -14,12 +14,7 @@ const PLUGINS: &str = "vagrant plugin list --machine-readable";
 
 /// A host on `os` and `arch` whose devices are under `root`: none there until a test makes it.
 fn host(os: HostOs, arch: Arch, root: &Path) -> Host {
-    Host {
-        os,
-        arch,
-        packages: None,
-        devices: Devices::under(root),
-    }
+    Host::new(os, arch, None, Devices::under(root))
 }
 
 /// Writes an empty file at `path`, its folders made.

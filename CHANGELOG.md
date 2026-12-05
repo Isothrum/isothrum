@@ -9,6 +9,85 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `Dependency` has a new case, `SessionManagerPlugin`** (`session-manager-plugin` on
+  the wire): the AWS CLI's Session Manager plugin, which ECS Exec needs. A match on `Dependency`
+  outside Isothrum names it. A setup installs it on macOS (AWS's own signed package, linked
+  onto `PATH`) and on Windows (winget's `Amazon.SessionManagerPlugin`); on Linux AWS ships it
+  outside any repository, so it is its user's, from AWS's page.
+
+### Added
+
+- **A Terraform module's ECS services are machines.** Each managed `aws_ecs_service` is a
+  machine named after its resource, its running task reached through ECS Exec: `exec` and
+  `console` run `aws ecs execute-command` there instead of `ssh`. The container is the one
+  `<machine>/<container>` names, else the module's `containers` output's, else the one named
+  like the service. ECS Exec gives no exit status back and ends a session when its input ends:
+  a command is handed over encoded, prints its status last, and its call's input is held open
+  until it ends ([the module contract](docs/reference/terraform.md)).
+- **`Target::CloudContainers { cloud }`**: a cloud's container service. On AWS it needs the CLI
+  and its Session Manager plugin; a run that fails for want of the plugin names its requirement
+  (`Requirement::for_program("session-manager-plugin")`).
+- **`ProcessSpec::held_stdin`**: a tool's input a pipe kept open, with nothing written to it,
+  until it exits, for a tool that ends its work when its input ends.
+- **`Error::ServerFull`**, code `server_full`: a Proxmox VE node without the memory free for the
+  VMs a step would make is refused before Terraform makes any, naming the node, the VMs and the
+  memory (detail: `server`, `node`, `machines`, `needed_mb`, `free_mb`). Before, Terraform made
+  them, then the node's kernel killed one as its guest filled its memory: the step failed many
+  minutes later with an SSH session cut ("remote command exited without exit status") or a VM
+  found stopped. `up` and `update` of a Terraform module with Proxmox VE VMs plan first (its lines
+  unsaid), read each new VM's memory and node from the module's files, and ask its node
+  (`nodes/<node>/status`) with the run's credentials; a VM needs its guest's memory and 10% more
+  (QEMU's share). A run the server can't be asked for, or that doesn't answer, goes on.
+
+## [5.0.0] — 2026-12-05
+
+### Changed
+
+- **Breaking: `Packages` has a new case, `MacPorts`** (below). A match on `Packages` outside
+  Isothrum names it, or keeps a `_` arm.
+- **Breaking: `Packages`, `LinuxPackages` and `Host` are `#[non_exhaustive]`.** A package manager
+  or a field of `Host` added later is then a minor release, not a major one. Outside Isothrum a
+  match on either enum keeps a `_` arm, and a `Host` is built with the new `Host::new(os, arch,
+  packages, devices)` instead of a struct literal; its fields are read and set as before.
+
+### Added
+
+- **MacPorts as a Mac's package manager.** Homebrew has no bottles for Intel Macs any more (its
+  Tier 3), so every formula builds from source there. A Mac with MacPorts (`/opt/local/bin/port`)
+  now installs QEMU, Terraform, the Azure CLI and the Google Cloud CLI from its ports, as root
+  through macOS's administrator prompt, and Docker Desktop, Vagrant, VirtualBox and UTM from
+  their vendors' latest release for its CPU (signatures checked as before). An Intel Mac with
+  both uses MacPorts, Apple silicon Homebrew; `Packages::MacPorts`, `Packages::version_args` and
+  `host::usual_packages_on` (MacPorts on an Intel Mac) are new.
+
+- **A Hyper-V VM's published ports are in its status.** Vagrant's Hyper-V provider can't list
+  forwarded ports, so `published` stayed empty though Windows' port proxy relays each one from
+  127.0.0.1 (Isoloom sets the relays): the relays to a VM's addresses, as Hyper-V gives them, are
+  now read for its running VMs (one PowerShell read per status, no elevation), TCP.
+
+### Fixed
+
+- **A machine's screen opens while another process holds a machine of the run.** When Vagrant's
+  lock refused the status read for one machine (another Vagrant process acting on it, a status
+  poll of the app embedding Isothrum), the read named only that machine, busy, and
+  `graphical_console` or `native_console` for any other machine failed with `machine_unknown`
+  ("run ... has no machine ..."). The run's other machines stand as last read, as `status` says
+  them.
+- **Two reads of a run at once no longer read its running machines as busy.** An embedder that
+  polled a run's status from two places (a lab page and its attack box card) ran two `vagrant
+  status` together; on Hyper-V each read takes the machines' locks for longer than a refused read
+  waits, so a running machine read as busy and its screen was refused ("another process is acting
+  on it"). A runner now reads a run one read at a time. And a machine another process's lock hides
+  stands as last read for its screen: one that ran is asked of its hypervisor, which shows it
+  whatever acts on it.
+- **A member of Hyper-V Administrators is no longer asked for an administrator at every
+  operation.** A runner started from Git Bash (or with Git's `usr\bin` on its search path) ran
+  Git's GNU `whoami`, which refuses `/groups`: the account's Hyper-V rights read as unknown, and
+  every Hyper-V operation opened its elevated session, one UAC prompt each. Windows' own
+  `whoami` and `icacls` are started from `%SystemRoot%\System32`.
+
 ## [4.0.0] — 2026-12-02
 
 ### Changed

@@ -229,6 +229,9 @@ fn remedy(code: ErrorCode) -> Option<&'static str> {
         ErrorCode::ServerAuthFailed => {
             "The server took the run's credentials no more: give the run its new API token or password (`--secret-from-env`), then retry."
         }
+        ErrorCode::ServerFull => {
+            "Free memory on the Proxmox VE node the message names (stop a run or a VM there) or give the node more, then retry: nothing was made."
+        }
         _ => return tool_remedy(code).or_else(|| store_remedy(code)),
     })
 }

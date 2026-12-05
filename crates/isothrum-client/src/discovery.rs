@@ -12,7 +12,7 @@ pub struct ServicePaths {
 }
 
 impl ServicePaths {
-    /// The service files of `home`, written as a plain path ([`plain`]).
+    /// The service files of `home`, written as a plain path (`plain`).
     #[must_use]
     pub fn new(home: impl Into<PathBuf>) -> ServicePaths {
         ServicePaths { home: plain(home.into()) }

@@ -11,7 +11,7 @@
 //! module's inputs reach it as `TF_VAR_<name>` in its environment only.
 
 mod state;
-pub(crate) use state::{Resource, Shown, shown};
+pub(crate) use state::{Resource, SERVICE_TYPES, Shown, shown};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
@@ -641,6 +641,7 @@ mod tests {
                     id: Some("sg-0a1b2c3d".into()),
                     tainted: false,
                     vm: VmFacts::default(),
+                    service: None,
                 },
                 Resource {
                     address: "module.web.aws_instance.vm".into(),
@@ -648,6 +649,7 @@ mod tests {
                     id: Some("i-0123456789abcdef0".into()),
                     tainted: false,
                     vm: VmFacts::default(),
+                    service: None,
                 },
             ]
         );

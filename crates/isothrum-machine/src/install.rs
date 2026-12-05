@@ -29,6 +29,7 @@ pub mod macos;
 mod pkexec;
 pub mod record;
 pub mod root;
+mod session_manager;
 mod steps;
 mod vmware_utility;
 pub mod windows;
@@ -59,6 +60,10 @@ pub enum Dependency {
     Libvirt,
     /// The AWS CLI.
     Awscli,
+    /// The AWS CLI's Session Manager plugin, which ECS Exec runs through (a console into an
+    /// ECS task, a command run in it).
+    #[serde(rename = "session-manager-plugin")]
+    SessionManagerPlugin,
     /// The Azure CLI.
     Azurecli,
     /// The Google Cloud CLI.
@@ -149,7 +154,7 @@ const GCLOUD_NO_BUILD: &[NoBuild] = &[NoBuild {
 
 impl Dependency {
     /// Every tool, in the setup's order.
-    pub const ALL: [Dependency; 13] = [
+    pub const ALL: [Dependency; 14] = [
         Dependency::Docker,
         Dependency::Vagrant,
         Dependency::Terraform,
@@ -158,6 +163,7 @@ impl Dependency {
         Dependency::Utm,
         Dependency::Libvirt,
         Dependency::Awscli,
+        Dependency::SessionManagerPlugin,
         Dependency::Azurecli,
         Dependency::Gcloud,
         Dependency::Wsl,
@@ -216,6 +222,7 @@ impl Dependency {
             },
             Dependency::Libvirt => row(Runs::As(Provider::Libvirt), None, None, Some("https://libvirt.org/")),
             Dependency::Awscli => row(ANY, Some(("aws", &["--version"])), Some("Amazon.AWSCLI"), None),
+            Dependency::SessionManagerPlugin => session_manager::ROW,
             Dependency::Azurecli => row(ANY, Some(("az", &["version"])), Some("Microsoft.AzureCLI"), Some(AZURE_CLI_PAGE)),
             Dependency::Gcloud => ToolRow {
                 no_build: GCLOUD_NO_BUILD,
@@ -400,9 +407,10 @@ pub enum Refusal {
         /// The tool.
         dependency: Dependency,
     },
-    /// Homebrew isn't installed, which a macOS install goes through.
+    /// Neither Homebrew nor MacPorts is installed, one of which a macOS install goes through.
     NoHomebrew,
-    /// Homebrew isn't installed, which this removal on macOS goes through.
+    /// Homebrew isn't installed (nor MacPorts, for what MacPorts installed), which this removal on
+    /// macOS goes through.
     HomebrewNeeded,
     /// VirtualBox's removal on macOS without its installer image, whose uninstaller it runs
     /// ([`macos::virtualbox_image`]).
@@ -447,7 +455,8 @@ impl std::fmt::Display for Refusal {
             Refusal::NotHere { dependency, os } => write!(f, "{dependency:?} doesn't run on {}", crate::host::os_name(*os)),
             Refusal::WithoutPackages { dependency } => write!(f, "{dependency:?}: this distribution has neither apt nor dnf"),
             Refusal::AptOnly { dependency } => write!(f, "{dependency:?} installs through apt only"),
-            Refusal::NoHomebrew | Refusal::HomebrewNeeded => f.write_str("Homebrew isn't installed"),
+            Refusal::NoHomebrew => f.write_str("neither Homebrew nor MacPorts is installed"),
+            Refusal::HomebrewNeeded => f.write_str("Homebrew isn't installed"),
             Refusal::WindowsFeature { dependency } => write!(f, "{dependency:?} is turned off in Windows Features"),
             Refusal::NotOnWindowsOnArm { dependency, .. } => write!(f, "{dependency:?} doesn't run on Windows on Arm"),
             Refusal::NoBuild { dependency, os, arch, why } => write!(f, "{dependency:?} isn't offered on {} {arch:?}: {why}", crate::host::os_name(*os)),

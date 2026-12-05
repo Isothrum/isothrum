@@ -4,8 +4,9 @@
 //!
 //! The step runs in two halves. The user's half downloads the vendor's file ([`Source`]): with
 //! Homebrew (`brew fetch --cask`, which checks the cask's checksum), or from the vendor's own
-//! address over HTTPS, where no cask carries it (the AWS CLI's package, whose signature is all
-//! that is checked: its address always serves the latest release). It hands the file to the root
+//! address over HTTPS, where no cask carries it (the AWS CLI's package) or the Mac has no Homebrew
+//! (MacPorts has none of these apps: [`Direct`]), the latest release for this Mac's CPU, whose
+//! signature is all that is checked. It hands the file to the root
 //! half through macOS's administrator prompt, or `sudo -n` where nobody is there to answer one
 //! ([`Elevation`]). The
 //! root half copies the file where only root writes, so nothing can swap it between the checks
@@ -28,6 +29,7 @@ use std::path::Path;
 use super::steps::{Agreement, Note, Step};
 use super::{Dependency, Elevation};
 use crate::context::Context;
+use crate::host::Arch;
 
 /// What a vendor's file holds, and how it is installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,11 +68,68 @@ pub(crate) enum Source {
     Url(&'static str),
 }
 
+/// Where a cask's file is downloaded from on a Mac without Homebrew: from its vendor, over HTTPS,
+/// its latest release for the Mac's CPU (its signature is checked by the root half, as every
+/// vendor's file is).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direct {
+    /// One address for both CPUs (a universal app).
+    Url(&'static str),
+    /// One address per CPU.
+    PerCpu {
+        /// An Intel Mac's.
+        amd64: &'static str,
+        /// Apple silicon's.
+        arm64: &'static str,
+    },
+    /// HashiCorp's latest release of this product (Checkpoint's `current_version`), its disk
+    /// image for the CPU (`vagrant_2.4.9_darwin_amd64.dmg`).
+    HashiCorp(&'static str),
+    /// Oracle's latest VirtualBox (`LATEST.TXT`), its disk image for the CPU, named in that
+    /// release's folder (`VirtualBox-7.2.22-175245-OSX.dmg`, `…-macOSArm64.dmg`).
+    VirtualBox,
+}
+
+/// The `curl` every download from a vendor goes through: HTTPS only, failing on an HTTP error.
+const CURL: &str = "curl -fsSL --proto '=https' --tlsv1.2";
+
+impl Direct {
+    /// The script that sets `$u` to its file's address for the CPU `arch`, `name` its tool's name
+    /// in what it says when the address can't be had.
+    fn address(self, arch: Arch, name: &str) -> String {
+        let cpu = |amd64: &'static str, arm64: &'static str| match arch {
+            Arch::Amd64 => amd64,
+            Arch::Arm64 => arm64,
+        };
+        let unfound = format!(r#"{{ echo "The address of {name}'s latest release couldn't be found. Nothing was installed." >&2; exit 1; }}"#);
+        match self {
+            Direct::Url(url) => format!("u='{url}'"),
+            Direct::PerCpu { amd64, arm64 } => format!("u='{}'", cpu(amd64, arm64)),
+            Direct::HashiCorp(product) => format!(
+                r#"v="$({CURL} 'https://checkpoint-api.hashicorp.com/v1/check/{product}' | sed -n 's/.*"current_version":"\([0-9][0-9.]*\)".*/\1/p')"
+[ -n "$v" ] || {unfound}
+u="https://releases.hashicorp.com/{product}/$v/{product}_${{v}}_darwin_{}.dmg""#,
+                cpu("amd64", "arm64")
+            ),
+            Direct::VirtualBox => format!(
+                r#"v="$({CURL} 'https://download.virtualbox.org/virtualbox/LATEST.TXT' | tr -d '[:space:]')"
+case "$v" in ''|*[!0-9.]*) {unfound} ;; esac
+i="$({CURL} "https://download.virtualbox.org/virtualbox/$v/" | grep -o 'VirtualBox-[0-9][0-9.]*-[0-9]*-{}\.dmg' | head -n 1)"
+[ -n "$i" ] || {unfound}
+u="https://download.virtualbox.org/virtualbox/$v/$i""#,
+                cpu("OSX", "macOSArm64")
+            ),
+        }
+    }
+}
+
 /// A tool installed from its vendor's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Vendor {
     /// Where its file is downloaded from.
     pub source: Source,
+    /// Where a cask's file is downloaded from on a Mac without Homebrew.
+    pub direct: Option<Direct>,
     /// The tool's name, as its vendor writes it.
     pub name: &'static str,
     /// Who signs it, as their Developer ID certificate names them.
@@ -85,6 +144,10 @@ pub(crate) struct Vendor {
     /// The command its install must answer, once done, where it puts no app in Applications to
     /// check (`/usr/local/aws-cli/aws --version`): the install fails unless it does.
     pub answers: Option<&'static str>,
+    /// A program its package installs outside `PATH`, linked into `/usr/local/bin` under its
+    /// own name once installed (AWS's Session Manager plugin, which its vendor's guide links
+    /// by hand).
+    pub link: Option<&'static str>,
 }
 
 /// Docker's Subscription Service Agreement, which Docker Desktop shows at its first start: its user
@@ -97,45 +160,56 @@ pub(crate) const DOCKER_AGREEMENT: Agreement = Agreement {
 /// Docker Desktop, from Docker's disk image.
 pub(crate) const DOCKER: Vendor = Vendor {
     source: Source::Cask("docker-desktop"),
+    direct: Some(Direct::PerCpu {
+        amd64: "https://desktop.docker.com/mac/main/amd64/Docker.dmg",
+        arm64: "https://desktop.docker.com/mac/main/arm64/Docker.dmg",
+    }),
     name: "Docker Desktop",
     signer: "Docker Inc",
     team: "9BNSXJN65R",
     payload: Payload::DockerDesktop,
     agreement: Some(DOCKER_AGREEMENT),
     answers: None,
+    link: None,
 };
 
 /// Vagrant, from HashiCorp's package in its disk image.
 pub(crate) const VAGRANT: Vendor = Vendor {
     source: Source::Cask("vagrant"),
+    direct: Some(Direct::HashiCorp("vagrant")),
     name: "Vagrant",
     signer: "Hashicorp, Inc.",
     team: "D38WU7D763",
     payload: Payload::Pkg(None),
     agreement: None,
     answers: None,
+    link: None,
 };
 
 /// VirtualBox, from Oracle's package in its disk image.
 pub(crate) const VIRTUALBOX: Vendor = Vendor {
     source: Source::Cask("virtualbox"),
+    direct: Some(Direct::VirtualBox),
     name: "VirtualBox",
     signer: "Oracle America, Inc.",
     team: "VB5E2TV963",
     payload: Payload::Pkg(Some("VirtualBox.app")),
     agreement: None,
     answers: None,
+    link: None,
 };
 
 /// UTM, its app from its disk image.
 pub(crate) const UTM: Vendor = Vendor {
     source: Source::Cask("utm"),
+    direct: Some(Direct::Url("https://github.com/utmapp/UTM/releases/latest/download/UTM.dmg")),
     name: "UTM",
     signer: "Turing Software, LLC",
     team: "WDNLXAD4W8",
     payload: Payload::App("UTM.app"),
     agreement: None,
     answers: None,
+    link: None,
 };
 
 /// The AWS CLI, from Amazon's own package (one for both CPUs, notarized), never Homebrew's
@@ -143,25 +217,31 @@ pub(crate) const UTM: Vendor = Vendor {
 /// fails (`aws-c-s3`).
 pub(crate) const AWS_CLI: Vendor = Vendor {
     source: Source::Url("https://awscli.amazonaws.com/AWSCLIV2.pkg"),
+    direct: None,
     name: "AWS CLI",
     signer: "AMZN Mobile LLC",
     team: "94KV3E626L",
     payload: Payload::Pkg(None),
     agreement: None,
     answers: Some("/usr/local/aws-cli/aws --version"),
+    link: None,
 };
 
 /// The install of `dep` from `vendor`'s file, downloaded by Homebrew (`brew`, when the file comes
-/// from a cask) or from its vendor's address, its root half run `elevation`'s way: macOS's
-/// administrator prompt, else `sudo -n` (or as is, when root).
+/// from a cask and the Mac has Homebrew) or from its vendor's address (for the CPU `arch`), its
+/// root half run `elevation`'s way: macOS's administrator prompt, else `sudo -n` (or as is, when
+/// root).
 ///
 /// # Errors
 ///
-/// [`super::Refusal::NoHomebrew`] for a cask's file without Homebrew.
-pub(crate) fn install(brew: Option<&str>, dep: Dependency, vendor: &Vendor, elevation: Elevation) -> Result<Step, super::Refusal> {
-    let download = match vendor.source {
-        Source::Cask(cask) => cask_download(brew.ok_or(super::Refusal::NoHomebrew)?, cask, vendor.name),
-        Source::Url(url) => url_download(url, vendor.name),
+/// [`super::Refusal::NoHomebrew`] for a cask's file without Homebrew and no address of its
+/// vendor's.
+pub(crate) fn install(brew: Option<&str>, dep: Dependency, vendor: &Vendor, arch: Arch, elevation: Elevation) -> Result<Step, super::Refusal> {
+    let download = match (vendor.source, brew, vendor.direct) {
+        (Source::Cask(cask), Some(brew), _) => cask_download(brew, cask, vendor.name),
+        (Source::Cask(_), None, Some(direct)) => url_download(&direct.address(arch, vendor.name), vendor.name),
+        (Source::Cask(_), None, None) => return Err(super::Refusal::NoHomebrew),
+        (Source::Url(url), ..) => url_download(&format!("u='{url}'"), vendor.name),
     };
     let users = users_half(&download, vendor, elevation);
     let mut step = super::steps::step("sh", &["-c", &users, "sh", &root_half(vendor)]);
@@ -200,16 +280,28 @@ fn users_half(download: &str, vendor: &Vendor, elevation: Elevation) -> String {
     format!("set -e\n{download}\n{elevated}\n{agreement}")
 }
 
-/// The vendor's file from its own address `url`, into a private folder removed when the user's
-/// half ends (the root half has its own copy by then): `$f`.
-fn url_download(url: &str, name: &str) -> String {
-    let file = url.rsplit('/').next().unwrap_or_default();
+/// The vendor's file from its own address, which `address` sets `$u` to, into a private folder
+/// removed when the user's half ends (the root half has its own copy by then): `$f`.
+fn url_download(address: &str, name: &str) -> String {
     format!(
-        r#"w="$(mktemp -d)"
+        r#"{address}
+w="$(mktemp -d)"
 trap 'rm -rf "$w"' EXIT
-f="$w/{file}"
-echo "Downloading {name} from {url}"
-curl -fsSL --proto '=https' --tlsv1.2 '{url}' -o "$f" || {{ echo "{name} couldn't be downloaded from {url}. Nothing was installed." >&2; exit 1; }}"#
+f="$w/${{u##*/}}"
+echo "Downloading {name} from $u"
+{CURL} "$u" -o "$f" || {{ echo "{name} couldn't be downloaded from $u. Nothing was installed." >&2; exit 1; }}"#
+    )
+}
+
+/// The script that downloads VirtualBox's latest disk image for the CPU `arch` from Oracle into
+/// `image` (a Mac without Homebrew, whose removal runs VirtualBox's uninstaller from it).
+pub(crate) fn virtualbox_download(arch: Arch, image: &str) -> String {
+    let address = VIRTUALBOX.direct.map(|d| d.address(arch, VIRTUALBOX.name)).unwrap_or_default();
+    format!(
+        r#"set -e
+{address}
+echo "Downloading VirtualBox's installer image from $u, to run its uninstaller"
+{CURL} "$u" -o '{image}'"#
     )
 }
 
@@ -308,9 +400,18 @@ fn signed_by(team: &str) -> String {
 /// then installed (into the Applications folder, `$3`).
 fn payload_install(vendor: &Vendor) -> String {
     let Vendor {
-        name, signer, team, payload, ..
+        name,
+        signer,
+        team,
+        payload,
+        link,
+        ..
     } = *vendor;
     let signed = signed_by(team);
+    let linked = link.map_or_else(String::new, |program| {
+        let own = program.rsplit('/').next().unwrap_or(program);
+        format!("\nmkdir -p /usr/local/bin\nln -sf '{program}' '/usr/local/bin/{own}'")
+    });
     let image_app = |app: &str| {
         format!(
             r#"a="$src/{app}"
@@ -334,7 +435,7 @@ mv "$t" "$3/{app}""#,
 [ -n "$p" ] || fail "{name}'s download has no installer package."
 pkgutil --check-signature "$p" | grep -q 'Developer ID Installer: .*({team})' || fail "{name}'s package isn't signed by {signer} ({team})."
 spctl --assess --type install "$p" || fail "macOS doesn't accept {name}'s package (not notarized)."
-installer -pkg "$p" -target /"#
+installer -pkg "$p" -target /{linked}"#
         ),
         // Its installer runs from a copy in the root-only folder, the download's quarantine mark
         // cleared once the app is checked: run from the image, which carries the mark, macOS

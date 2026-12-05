@@ -6,6 +6,8 @@ use isothrum_runner::{Cloud, Detail, Error, Format, HostOs};
 use super::*;
 use crate::host::{Host, LinuxPackages, Packages};
 
+mod containers;
+
 /// A tool.
 fn tool(dependency: Dependency) -> Requirement {
     Requirement::Tool { dependency }

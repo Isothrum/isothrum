@@ -204,6 +204,32 @@ pub(crate) struct ClusterVm {
     pub(crate) status: Option<String>,
 }
 
+/// A node's `status`: its memory, the part read.
+#[derive(Debug, Deserialize)]
+struct NodeStatus {
+    memory: Option<NodeMemory>,
+}
+
+/// A node's memory, in bytes, as its status gives it.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+pub(crate) struct NodeMemory {
+    /// All of it.
+    pub(crate) total: u64,
+    /// What no process holds.
+    pub(crate) free: u64,
+    /// What the kernel could hand out (its free memory and the caches it can drop): Proxmox VE 9
+    /// gives it, earlier versions don't.
+    #[serde(default)]
+    pub(crate) available: Option<u64>,
+}
+
+impl NodeMemory {
+    /// What a new VM can take: the available memory where the node says it, else the free.
+    pub(crate) fn for_vms(&self) -> u64 {
+        self.available.unwrap_or(self.free)
+    }
+}
+
 impl ClusterVm {
     /// Whether it is VM `id`.
     pub(crate) fn is(&self, id: &str) -> bool {
@@ -268,6 +294,13 @@ impl Client {
             Err(Failure::Status(_)) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// Node `node`'s memory (`nodes/<node>/status`): all of it and what is free, in bytes.
+    pub(crate) async fn node_memory(&self, sign_in: &SignIn, node: &str) -> Result<NodeMemory, Failure> {
+        let url = format!("{}/api2/json/nodes/{node}/status", self.api.base);
+        let said: NodeStatus = self.request(signed(self.http.get(url), sign_in)).await?;
+        said.memory.ok_or_else(|| Failure::Other(format!("node {node}'s status without its memory")))
     }
 
     /// The `data` of the answer to `request`.

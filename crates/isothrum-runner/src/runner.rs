@@ -96,6 +96,10 @@ pub struct Runner {
     pub(crate) store: Home,
     pub(crate) locks: RunLocks,
     flight: Mutex<BTreeMap<RunName, InFlight>>,
+    /// Each run's turn to have its tool read (a status, a screen's): one read of a run at a time
+    /// in this runner, so two of an embedder's polls never take each other's tool locks
+    /// (Vagrant's, which a Hyper-V machine's read holds) and read the run's machines as busy.
+    reads: Mutex<BTreeMap<RunName, Arc<tokio::sync::Mutex<()>>>>,
     /// The host ports its runs hold while they start, reserved across the home's processes.
     reservations: PortReservations,
 }
@@ -145,6 +149,7 @@ impl Runner {
             store,
             locks: RunLocks::default(),
             flight: Mutex::default(),
+            reads: Mutex::default(),
             reservations,
         })
     }
@@ -238,6 +243,12 @@ impl Runner {
     /// its public key can't be read.
     pub async fn ssh_public_key(&self) -> Result<String> {
         crate::ssh::ensure_key(self.config.processes.as_ref(), &self.config.home).await
+    }
+
+    /// Waits for run `name`'s turn to have its tool read, held until the guard drops.
+    pub(crate) async fn read_turn(&self, name: &RunName) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = Arc::clone(self.reads.lock().unwrap_or_else(PoisonError::into_inner).entry(name.clone()).or_default());
+        turn.lock_owned().await
     }
 
     /// The operations in flight in this runner.

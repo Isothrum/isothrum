@@ -102,6 +102,9 @@ pub enum ErrorCode {
     /// answered 401 or 403, or its tool said the sign-in failed (an API token revoked, a password
     /// changed).
     ServerAuthFailed,
+    /// The Proxmox VE node the run's VMs go on hasn't the memory free for the VMs a step would
+    /// make (their guests' memory and QEMU's share): refused before any is made.
+    ServerFull,
     /// A file of the runner's own (a record, a ledger entry) is there but isn't what it wrote:
     /// not JSON, or another version's shape.
     Corrupt,
@@ -158,6 +161,7 @@ impl ErrorCode {
             ErrorCode::Cancelled => "cancelled",
             ErrorCode::Usage => "usage",
             ErrorCode::ServerAuthFailed => "server_auth_failed",
+            ErrorCode::ServerFull => "server_full",
             ErrorCode::IllegalTransition => "illegal_transition",
             ErrorCode::StateConflict => "state_conflict",
             ErrorCode::StoreVersion => "store_version",
