@@ -280,11 +280,11 @@ mod tests {
 
     /// A Windows computer on x86-64.
     fn windows() -> isothrum_machine::Host {
-        isothrum_machine::Host {
-            os: isothrum_machine::HostOs::Windows,
-            arch: isothrum_machine::Arch::Amd64,
-            packages: None,
-            devices: isothrum_machine::host::Devices::under(std::path::Path::new("/nonexistent")),
-        }
+        isothrum_machine::Host::new(
+            isothrum_machine::HostOs::Windows,
+            isothrum_machine::Arch::Amd64,
+            None,
+            isothrum_machine::host::Devices::under(std::path::Path::new("/nonexistent")),
+        )
     }
 }
