@@ -180,6 +180,7 @@ runner's API gives (`Error::report`, `isothrum_runner::ErrorReport`):
   - `address_pool_overlap`: `reason`.
   - `no_console`: `machine`.
   - `server_auth_failed`: `server`.
+  - `server_full`: `server`, `node`, `machines`, `needed_mb`, `free_mb`.
   - `io`: `path`, `action`.
   - `state_conflict`: `expected`, `found`.
   - `lease_held`: `scope`, `pid`.

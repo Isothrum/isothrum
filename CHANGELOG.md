@@ -31,6 +31,15 @@ Terraform), usable on any project of those formats.
   (`Requirement::for_program("session-manager-plugin")`).
 - **`ProcessSpec::held_stdin`**: a tool's input a pipe kept open, with nothing written to it,
   until it exits, for a tool that ends its work when its input ends.
+- **`Error::ServerFull`**, code `server_full`: a Proxmox VE node without the memory free for the
+  VMs a step would make is refused before Terraform makes any, naming the node, the VMs and the
+  memory (detail: `server`, `node`, `machines`, `needed_mb`, `free_mb`). Before, Terraform made
+  them, then the node's kernel killed one as its guest filled its memory: the step failed many
+  minutes later with an SSH session cut ("remote command exited without exit status") or a VM
+  found stopped. `up` and `update` of a Terraform module with Proxmox VE VMs plan first (its lines
+  unsaid), read each new VM's memory and node from the module's files, and ask its node
+  (`nodes/<node>/status`) with the run's credentials; a VM needs its guest's memory and 10% more
+  (QEMU's share). A run the server can't be asked for, or that doesn't answer, goes on.
 
 ## [5.0.0] — 2026-12-05
 
