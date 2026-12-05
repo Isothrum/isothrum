@@ -105,6 +105,26 @@ async fn stdin_comes_from_a_file_and_env_and_cwd_are_the_specs() {
     assert_eq!(lines, [(Stream::Stdout, format!("hello from {name}"))]);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_held_stdin_stays_open_until_the_tool_exits_and_the_null_device_ends_at_once() {
+    use crate::events::Stream;
+    // A reader of its input started in the background: still reading a second later when the
+    // input is held, done when it is the null device.
+    let script = "exec 3<&0; cat <&3 >/dev/null & sleep 1; if kill -0 $! 2>/dev/null; then echo held; kill $!; else echo ended; fi";
+    for (held, said) in [(true, "held"), (false, "ended")] {
+        let mut job = spec("sh", &["-c", script]);
+        job.held_stdin = held;
+        let mut lines = Vec::new();
+        let exit = SystemProcesses::default()
+            .run(&job, &mut |s: Stream, l: &str| lines.push((s, l.to_owned())))
+            .await
+            .unwrap();
+        assert!(exit.success(), "{lines:?}");
+        assert_eq!(lines, [(Stream::Stdout, said.to_owned())], "held_stdin: {held}");
+    }
+}
+
 /// Regression: `winget`, an app execution alias (a 0-byte placeholder in `WindowsApps`), couldn't
 /// start at all: Windows refuses to create one in a job, "Access is denied", and every winget
 /// install step failed unstarted. It now starts, in its job. Skipped where winget isn't installed.

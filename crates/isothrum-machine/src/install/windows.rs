@@ -87,6 +87,7 @@ pub fn install(dep: Dependency, arch: Arch) -> Result<Vec<Step>, Refusal> {
         | Dependency::Terraform
         | Dependency::Virtualbox
         | Dependency::Awscli
+        | Dependency::SessionManagerPlugin
         | Dependency::Azurecli
         | Dependency::Gcloud => Err(Refusal::NotHere {
             dependency: dep,

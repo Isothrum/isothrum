@@ -97,13 +97,7 @@ pub(super) async fn check(module: &Module<'_, '_>, state: StateAt<'_>, step: &st
     for (node, need) in needs(&declared, &made) {
         let free = match free_on(&api, &credentials, &node).await {
             Ok(free) => free,
-            Err(proxmox::Failure::Refused(status)) => {
-                return Err(Error::ServerAuthFailed {
-                    step: step.to_owned(),
-                    server: Some(api.server().to_owned()),
-                    reason: format!("HTTP {status}"),
-                });
-            }
+            Err(proxmox::Failure::Refused(status)) => return Err(screen::refused(step, &api, status)),
             Err(e) => {
                 tracing::warn!(error = %e, node, "Proxmox VE's node memory couldn't be read: the apply goes on");
                 continue;

@@ -130,6 +130,15 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, user: Op
     }
     let packages = linux(dep, packages)?;
     let script = match (dep, packages) {
+        // Refused before, by its row's `no_build`: AWS's own packages only.
+        (Dependency::SessionManagerPlugin, _) => {
+            return Err(Refusal::NoBuild {
+                dependency: dep,
+                os: HostOs::Linux,
+                arch,
+                why: super::session_manager::LINUX,
+            });
+        }
         (Dependency::Wsl | Dependency::Hyperv | Dependency::Utm, _) => {
             return Err(Refusal::NotHere {
                 dependency: dep,

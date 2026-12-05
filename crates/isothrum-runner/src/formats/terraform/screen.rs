@@ -151,13 +151,7 @@ pub(super) async fn on_server(
     };
     let states = match server_states(&api, &credentials, &vms).await {
         Ok(states) => states,
-        Err(proxmox::Failure::Refused(status)) => {
-            return Err(Error::ServerAuthFailed {
-                step: "status".to_owned(),
-                server: Some(api.server().to_owned()),
-                reason: format!("HTTP {status}"),
-            });
-        }
+        Err(proxmox::Failure::Refused(status)) => return Err(refused("status", &api, status)),
         Err(e) => {
             tracing::warn!(error = %e, "Proxmox VE couldn't be asked for its VMs' states: the module's state stands");
             return Ok(());
@@ -171,6 +165,15 @@ pub(super) async fn on_server(
         }
     }
     Ok(())
+}
+
+/// The error for server `api` refusing the run's credentials at `step` with HTTP `status`.
+pub(super) fn refused(step: &str, api: &Api, status: u16) -> Error {
+    Error::ServerAuthFailed {
+        step: step.to_owned(),
+        server: Some(api.server().to_owned()),
+        reason: format!("HTTP {status}"),
+    }
 }
 
 /// The state on the server of each of `vms` (machine and id) the server tells: the cluster's

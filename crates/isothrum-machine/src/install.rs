@@ -29,6 +29,7 @@ pub mod macos;
 mod pkexec;
 pub mod record;
 pub mod root;
+mod session_manager;
 mod steps;
 mod vmware_utility;
 pub mod windows;
@@ -59,6 +60,10 @@ pub enum Dependency {
     Libvirt,
     /// The AWS CLI.
     Awscli,
+    /// The AWS CLI's Session Manager plugin, which ECS Exec runs through (a console into an
+    /// ECS task, a command run in it).
+    #[serde(rename = "session-manager-plugin")]
+    SessionManagerPlugin,
     /// The Azure CLI.
     Azurecli,
     /// The Google Cloud CLI.
@@ -149,7 +154,7 @@ const GCLOUD_NO_BUILD: &[NoBuild] = &[NoBuild {
 
 impl Dependency {
     /// Every tool, in the setup's order.
-    pub const ALL: [Dependency; 13] = [
+    pub const ALL: [Dependency; 14] = [
         Dependency::Docker,
         Dependency::Vagrant,
         Dependency::Terraform,
@@ -158,6 +163,7 @@ impl Dependency {
         Dependency::Utm,
         Dependency::Libvirt,
         Dependency::Awscli,
+        Dependency::SessionManagerPlugin,
         Dependency::Azurecli,
         Dependency::Gcloud,
         Dependency::Wsl,
@@ -216,6 +222,7 @@ impl Dependency {
             },
             Dependency::Libvirt => row(Runs::As(Provider::Libvirt), None, None, Some("https://libvirt.org/")),
             Dependency::Awscli => row(ANY, Some(("aws", &["--version"])), Some("Amazon.AWSCLI"), None),
+            Dependency::SessionManagerPlugin => session_manager::ROW,
             Dependency::Azurecli => row(ANY, Some(("az", &["version"])), Some("Microsoft.AzureCLI"), Some(AZURE_CLI_PAGE)),
             Dependency::Gcloud => ToolRow {
                 no_build: GCLOUD_NO_BUILD,

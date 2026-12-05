@@ -14,7 +14,19 @@ mod root_chains;
 
 #[test]
 fn every_tool_installs_on_apt_and_each_one_but_the_apt_only_ones_on_dnf() {
-    for dep in Dependency::ALL.into_iter().filter(|d| d.runs_on(HostOs::Linux)) {
+    // The Session Manager plugin is its user's, from AWS's page, on every distribution.
+    for packages in [LinuxPackages::Apt, LinuxPackages::Dnf] {
+        let plugin = install(
+            Dependency::SessionManagerPlugin,
+            Some(Packages::Linux(packages)),
+            Arch::Amd64,
+            None,
+            &prompted(),
+        );
+        assert!(matches!(plugin, Err(Refusal::NoBuild { .. })), "{plugin:?}");
+    }
+    let installed = |d: &Dependency| d.runs_on(HostOs::Linux) && d.no_build(HostOs::Linux, Arch::Amd64).is_none();
+    for dep in Dependency::ALL.into_iter().filter(installed) {
         let apt = install(dep, Some(Packages::Linux(LinuxPackages::Apt)), Arch::Amd64, Some("ada"), &prompted()).unwrap();
         assert_eq!((apt.len(), apt[0].program.as_str()), (1, "pkexec"), "{dep:?}");
         assert_eq!(apt[0].args[..3], ["env", "sh", "-c"], "{dep:?}");

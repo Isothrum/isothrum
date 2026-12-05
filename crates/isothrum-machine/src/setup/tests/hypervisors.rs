@@ -162,7 +162,15 @@ fn an_install_refused_here_is_its_users_and_vmwares_plugin_waits_for_it() {
     let mut m = vmware_without_its_utility();
     m.host.packages = Some(crate::host::Packages::Linux(crate::host::LinuxPackages::Dnf));
     let o = options(&m, false);
-    assert_eq!(o.own_installs, [Dependency::Azurecli, Dependency::Gcloud, Dependency::VmwareUtility]);
+    assert_eq!(
+        o.own_installs,
+        [
+            Dependency::SessionManagerPlugin,
+            Dependency::Azurecli,
+            Dependency::Gcloud,
+            Dependency::VmwareUtility
+        ]
+    );
     let vagrant = &o.hypervisors[0].vagrant;
     assert_eq!(vagrant.iter().map(Action::kind).collect::<Vec<_>>(), ["manual"], "{vagrant:?}");
     assert!(
@@ -181,7 +189,7 @@ fn an_install_refused_here_is_its_users_and_vmwares_plugin_waits_for_it() {
     libvirt.needs = vec![Need::Vagrant];
     let mut arm = bare(HostOs::Linux, vec![libvirt]);
     arm.host.arch = crate::host::Arch::Arm64;
-    assert_eq!(options(&arm, false).own_installs, [Dependency::Vagrant]);
+    assert_eq!(options(&arm, false).own_installs, [Dependency::Vagrant, Dependency::SessionManagerPlugin]);
     let on_arm = &options(&arm, false).hypervisors[0].vagrant;
     assert!(
         matches!(

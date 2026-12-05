@@ -120,6 +120,7 @@ fn tool_name(dependency: Dependency) -> &'static str {
         Dependency::Utm => "UTM",
         Dependency::Libvirt => "libvirt",
         Dependency::Awscli => "the AWS CLI",
+        Dependency::SessionManagerPlugin => "the AWS CLI's Session Manager plugin",
         Dependency::Azurecli => "the Azure CLI",
         Dependency::Gcloud => "the Google Cloud CLI",
         Dependency::Wsl => "WSL 2",

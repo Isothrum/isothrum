@@ -20,7 +20,8 @@ fn every_tool_runs_where_its_row_or_its_hypervisor_says() {
 fn each_tool_is_named_as_a_ui_names_it() {
     let names: Vec<serde_json::Value> = Dependency::ALL.iter().map(|d| serde_json::to_value(d).unwrap()).collect();
     assert_eq!(names[0], "docker");
-    assert_eq!(names[11], "vmware-utility");
+    assert_eq!(names[12], "vmware-utility");
+    assert_eq!(names[8], "session-manager-plugin");
     assert_eq!(serde_json::from_value::<Dependency>(serde_json::json!("hyperv")).unwrap(), Dependency::Hyperv);
 }
 

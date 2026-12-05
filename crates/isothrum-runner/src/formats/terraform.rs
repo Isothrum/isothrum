@@ -37,6 +37,7 @@
 
 mod adopt;
 mod console;
+mod ecs;
 mod headroom;
 mod jump;
 mod machines;
@@ -343,12 +344,12 @@ impl FormatDriver for Terraform {
         let mut names: Vec<String> = held
             .managed
             .iter()
-            .filter(|r| machines::is_vm(&r.kind) && !removed(&r.address))
+            .filter(|r| machines::is_machine(&r.kind) && !removed(&r.address))
             .map(|r| machines::machine_name(&r.address, &r.kind))
             .chain(
                 planned
                     .iter()
-                    .filter(|p| machines::is_vm(&p.kind) && matches!(p.action, tf::Action::Create | tf::Action::Replace))
+                    .filter(|p| machines::is_machine(&p.kind) && matches!(p.action, tf::Action::Create | tf::Action::Replace))
                     .map(|p| machines::machine_name(&p.address, &p.kind)),
             )
             .collect();
