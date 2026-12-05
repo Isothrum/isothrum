@@ -21,14 +21,14 @@ fn every_vendor_install_is_one_step_whose_halves_parse_and_names_the_agreement_i
         (Dependency::Awscli, AWS_CLI),
     ] {
         for elevation in [Elevation::Prompt, Elevation::Unattended { root: false }, Elevation::Unattended { root: true }] {
-            let step = install(Some(BREW), dep, &vendor, elevation).unwrap();
+            let step = install(Some(BREW), dep, &vendor, Arch::Arm64, elevation).unwrap();
             let (user, root) = halves(&step);
             assert!(crate::testing::sh_parses(user), "not valid sh: {user}");
             assert!(crate::testing::sh_parses(root), "not valid sh: {root}");
             match vendor.source {
                 Source::Cask(cask) => assert!(user.contains(&format!("fetch --cask {cask}")), "{user}"),
                 Source::Url(url) => assert!(
-                    user.contains(&format!("curl -fsSL --proto '=https' --tlsv1.2 '{url}'")) && !user.contains(BREW),
+                    user.contains(&format!("u='{url}'")) && user.contains(r#"curl -fsSL --proto '=https' --tlsv1.2 "$u""#) && !user.contains(BREW),
                     "{user}"
                 ),
             }
@@ -48,7 +48,7 @@ fn every_vendor_install_is_one_step_whose_halves_parse_and_names_the_agreement_i
     // accept there: its install says so, and accepts nothing.
     assert_eq!(DOCKER.agreement, Some(DOCKER_AGREEMENT));
     assert!([VAGRANT, VIRTUALBOX, UTM, AWS_CLI].iter().all(|v| v.agreement.is_none()));
-    let docker = install(Some(BREW), Dependency::Docker, &DOCKER, Elevation::Prompt).unwrap();
+    let docker = install(Some(BREW), Dependency::Docker, &DOCKER, Arch::Arm64, Elevation::Prompt).unwrap();
     let (user, root) = halves(&docker);
     assert!(
         user.contains("Docker Desktop shows the Docker Subscription Service Agreement (https://www.docker.com/legal/docker-subscription-service-agreement/) when it first starts: accept it there to use it."),
@@ -60,7 +60,7 @@ fn every_vendor_install_is_one_step_whose_halves_parse_and_names_the_agreement_i
 #[test]
 fn each_elevation_runs_the_root_half_its_way_the_file_handed_over_as_an_argument() {
     let user = |elevation| {
-        let step = install(Some(BREW), Dependency::Utm, &UTM, elevation).unwrap();
+        let step = install(Some(BREW), Dependency::Utm, &UTM, Arch::Arm64, elevation).unwrap();
         halves(&step).0.to_owned()
     };
     let prompt = user(Elevation::Prompt);
@@ -81,15 +81,45 @@ fn each_elevation_runs_the_root_half_its_way_the_file_handed_over_as_an_argument
 }
 
 #[test]
-fn a_cask_needs_homebrew_and_the_aws_clis_package_from_amazon_does_not() {
+fn a_cask_without_homebrew_comes_from_its_vendor_for_this_cpu_and_the_aws_clis_package_from_amazon() {
+    let without = Vendor { direct: None, ..VAGRANT };
     assert_eq!(
-        install(None, Dependency::Vagrant, &VAGRANT, Elevation::Prompt).unwrap_err(),
+        install(None, Dependency::Vagrant, &without, Arch::Arm64, Elevation::Prompt).unwrap_err(),
         super::super::Refusal::NoHomebrew
     );
-    let aws = install(None, Dependency::Awscli, &AWS_CLI, Elevation::Prompt).unwrap();
+    let user_of = |dep, vendor: &Vendor, arch| {
+        let step = install(None, dep, vendor, arch, Elevation::Prompt).unwrap();
+        let (user, root) = halves(&step);
+        assert!(crate::testing::sh_parses(user), "not valid sh: {user}");
+        assert!(!user.contains("brew"), "{user}");
+        assert!(root.contains(&format!("({})", vendor.team)), "its signature is checked: {root}");
+        user.to_owned()
+    };
+    let docker_intel = user_of(Dependency::Docker, &DOCKER, Arch::Amd64);
+    assert!(
+        docker_intel.contains("u='https://desktop.docker.com/mac/main/amd64/Docker.dmg'"),
+        "{docker_intel}"
+    );
+    let docker = user_of(Dependency::Docker, &DOCKER, Arch::Arm64);
+    assert!(docker.contains("u='https://desktop.docker.com/mac/main/arm64/Docker.dmg'"), "{docker}");
+    let vagrant = user_of(Dependency::Vagrant, &VAGRANT, Arch::Amd64);
+    assert!(
+        vagrant.contains("checkpoint-api.hashicorp.com/v1/check/vagrant") && vagrant.contains("vagrant_${v}_darwin_amd64.dmg"),
+        "{vagrant}"
+    );
+    let virtualbox_intel = user_of(Dependency::Virtualbox, &VIRTUALBOX, Arch::Amd64);
+    assert!(
+        virtualbox_intel.contains("LATEST.TXT") && virtualbox_intel.contains("-OSX\\.dmg"),
+        "{virtualbox_intel}"
+    );
+    let virtualbox = user_of(Dependency::Virtualbox, &VIRTUALBOX, Arch::Arm64);
+    assert!(virtualbox.contains("-macOSArm64\\.dmg"), "{virtualbox}");
+    let utm = user_of(Dependency::Utm, &UTM, Arch::Amd64);
+    assert!(utm.contains("u='https://github.com/utmapp/UTM/releases/latest/download/UTM.dmg'"), "{utm}");
+    let aws = install(None, Dependency::Awscli, &AWS_CLI, Arch::Arm64, Elevation::Prompt).unwrap();
     let (user, root) = halves(&aws);
     assert!(
-        user.contains("https://awscli.amazonaws.com/AWSCLIV2.pkg") && user.contains(r#"f="$w/AWSCLIV2.pkg""#),
+        user.contains("u='https://awscli.amazonaws.com/AWSCLIV2.pkg'") && user.contains(r#"f="$w/${u##*/}""#),
         "{user}"
     );
     assert!(root.contains("Developer ID Installer: .*(94KV3E626L)"), "Amazon's team, pinned: {root}");
@@ -103,7 +133,7 @@ fn a_failed_cask_fetch_updates_homebrew_and_retries_once() {
     let log = dir.path().join("calls");
     let brew = dir.path().join("brew");
     crate::testing::write_executable(&brew, format!("#!/bin/sh\necho \"$1\" >> '{}'\n[ \"$1\" = update ]\n", log.display()));
-    let step = install(brew.to_str(), Dependency::Vagrant, &VAGRANT, Elevation::Prompt).unwrap();
+    let step = install(brew.to_str(), Dependency::Vagrant, &VAGRANT, Arch::Arm64, Elevation::Prompt).unwrap();
     let out = crate::testing::sh(&step.args[1], &[]);
     assert!(!out.status.success());
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "fetch\nupdate\nfetch\n");
@@ -412,7 +442,7 @@ fn macos_prompt_names_what_installs_why_and_the_app_that_asks() {
         "Example App wants to install Docker Desktop: macOS needs your password to copy it into Applications."
     );
     // A package's install, and a quote in the app's name, reach the prompt whole as one argument.
-    let vagrant = install(Some(BREW), Dependency::Vagrant, &VAGRANT, Elevation::Prompt).unwrap();
+    let vagrant = install(Some(BREW), Dependency::Vagrant, &VAGRANT, Arch::Arm64, Elevation::Prompt).unwrap();
     let user = halves(&vagrant).0.to_owned();
     assert!(user.contains("macOS needs your password to install it."), "{user}");
     assert!(crate::testing::sh_parses(&as_administrator(
@@ -421,4 +451,16 @@ fn macos_prompt_names_what_installs_why_and_the_app_that_asks() {
         "Bob's app wants to: ok.",
         &["\"$f\""]
     )));
+}
+
+#[test]
+fn virtualboxs_image_for_a_removal_without_homebrew_is_oracles_for_this_cpu() {
+    for (arch, file) in [(Arch::Amd64, "OSX"), (Arch::Arm64, "macOSArm64")] {
+        let script = virtualbox_download(arch, "/tmp/x/VirtualBox.dmg");
+        assert!(crate::testing::sh_parses(&script), "{script}");
+        assert!(
+            script.contains(&format!("-{file}\\.dmg")) && script.ends_with(r#""$u" -o '/tmp/x/VirtualBox.dmg'"#),
+            "{script}"
+        );
+    }
 }

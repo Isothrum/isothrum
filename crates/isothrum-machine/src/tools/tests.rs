@@ -93,9 +93,21 @@ async fn a_package_manager_past_the_probes_time_is_installed_without_a_version()
 
 #[test]
 fn a_host_without_a_package_manager_names_its_oss_usual_one_not_installed() {
-    let missing = package_manager_of(None, crate::HostOs::Macos, None);
+    let missing = package_manager_of(None, crate::HostOs::Macos, crate::Arch::Arm64, None);
     assert_eq!((missing.name.as_str(), missing.installed, missing.version), ("Homebrew", false, None));
-    let empty = package_manager_of(Some(Packages::Winget), crate::HostOs::Windows, Some("\r\n"));
+    let intel = package_manager_of(None, crate::HostOs::Macos, crate::Arch::Amd64, None);
+    assert_eq!((intel.name.as_str(), intel.installed), ("MacPorts", false));
+    let ports = package_manager_of(
+        Some(Packages::MacPorts("/opt/local/bin/port")),
+        crate::HostOs::Macos,
+        crate::Arch::Amd64,
+        Some("Version: 2.12.7\n"),
+    );
+    assert_eq!(
+        (ports.name.as_str(), ports.installed, ports.version.as_deref()),
+        ("MacPorts", true, Some("Version: 2.12.7"))
+    );
+    let empty = package_manager_of(Some(Packages::Winget), crate::HostOs::Windows, crate::Arch::Amd64, Some("\r\n"));
     assert_eq!((empty.name.as_str(), empty.installed, empty.version), ("winget", true, None));
     let json = serde_json::to_value(Tool::installed(Some("1".into()))).unwrap();
     assert_eq!(json, serde_json::json!({ "installed": true, "version": "1" }));

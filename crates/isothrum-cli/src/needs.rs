@@ -233,7 +233,7 @@ mod tests {
             "install with `winget install Docker.DockerDesktop` (Windows asks for an administrator's approval; Docker Desktop shows the Docker Subscription Service Agreement when it first starts; accept it there: https://www.docker.com/legal/docker-subscription-service-agreement/)"
         );
         let refused = plan_text(&Plan::Refused(Refusal::NoHomebrew));
-        assert_eq!(refused, "no install here: Homebrew isn't installed");
+        assert_eq!(refused, "no install here: neither Homebrew nor MacPorts is installed");
     }
 
     #[test]
