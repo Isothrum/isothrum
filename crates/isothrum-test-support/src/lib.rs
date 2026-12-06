@@ -185,8 +185,10 @@ pub fn write_executable(path: &Path, contents: &str) -> std::io::Result<()> {
 /// An operating system that checks a new executable on its first run (macOS's `XProtect`) checks
 /// it once, where a stand-in written for each test made each first call wait for that check,
 /// for many seconds on a loaded machine. A test that changes the contents gets another folder;
-/// tests writing it at the same time each write their own copy and rename it into place, so none
-/// runs a file half written.
+/// tests writing it at the same time each write their own copy and link it into place, the first
+/// one there only: none runs a file half written, and the file never changes once there (a client
+/// tells a service's build by its executable's size and modification time, so a stand-in written
+/// again under a running service made the next connection replace it).
 ///
 /// # Errors
 /// When it can't be written.
@@ -198,7 +200,8 @@ pub fn installed_executable(root: &Path, name: &str, contents: &str) -> std::io:
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     let dir = root.join(format!("{name}-{hash:016x}"));
     let path = dir.join(name);
-    if std::fs::read_to_string(&path).is_ok_and(|there| there == contents) {
+    // The folder is named for the contents, and a file only gets there whole: one there holds them.
+    if path.is_file() {
         return Ok(path);
     }
     std::fs::create_dir_all(&dir)?;
@@ -207,8 +210,13 @@ pub fn installed_executable(root: &Path, name: &str, contents: &str) -> std::io:
         .map_or(0, |d| d.subsec_nanos());
     let partial = dir.join(format!(".{name}.{}.{nanos}", std::process::id()));
     write_executable(&partial, contents)?;
-    std::fs::rename(&partial, &path)?;
-    Ok(path)
+    // A link, unlike a rename, never replaces a file: the copy of a test that came second goes.
+    let linked = std::fs::hard_link(&partial, &path);
+    std::fs::remove_file(&partial)?;
+    match linked {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(path),
+    }
 }
 
 /// The process id `file` holds, once it holds one.
@@ -385,6 +393,37 @@ mod tests {
     #[should_panic(expected = "doesn't hold for -2")]
     fn assert_every_names_the_first_item_that_fails() {
         assert_every!([1, -2, 3], |n: &i32| *n > 0);
+    }
+
+    /// A client tells the build of a service by its executable's size and modification time
+    /// (`isothrum_client::build_of`): a test that ran the stand-in and finds it written again by
+    /// another test starting at the same time takes its own service for another build's, and
+    /// replaces it.
+    #[cfg(unix)]
+    #[test]
+    fn an_executable_written_by_tests_at_the_same_time_is_written_once() {
+        const TESTS: usize = 16;
+        let root = tempfile::tempdir().unwrap();
+        let start = std::sync::Barrier::new(TESTS);
+        let seen: Vec<_> = std::thread::scope(|scope| {
+            let tests: Vec<_> = (0..TESTS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        let path = installed_executable(root.path(), "isothrum", "#!/bin/sh\nexit 0\n").unwrap();
+                        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                        (path, modified)
+                    })
+                })
+                .collect();
+            tests.into_iter().map(|test| test.join().unwrap()).collect()
+        });
+        let (path, _) = &seen[0];
+        let now = std::fs::metadata(path).unwrap().modified().unwrap();
+        assert_every!(&seen, |(p, modified): &&(std::path::PathBuf, std::time::SystemTime)| p == path
+            && *modified == now);
+        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["isothrum"], "no partial copy left beside it");
     }
 
     #[cfg(unix)]
