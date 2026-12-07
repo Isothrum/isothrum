@@ -20,7 +20,12 @@ mod agreement;
 mod start;
 
 pub use agreement::agreement_accepted;
-pub use start::{AGREEMENT_GRACE, DESKTOP_BACKEND_GRACE, START_POLL, START_TRIES, StartFailed, start_engine, start_steps};
+pub use start::{AGREEMENT_GRACE, DESKTOP_BACKEND_GRACE, START_POLL, START_WAIT, StartFailed, start_engine, start_steps};
+
+/// How many times a started engine is asked whether it answers, [`START_POLL`] apart, when each
+/// ask answers at once: [`START_WAIT`] over [`START_POLL`].
+#[deprecated(note = "the wait is bounded by `START_WAIT`, however long each ask takes: it may ask fewer times")]
+pub const START_TRIES: u32 = 90;
 
 /// A Docker-compatible engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

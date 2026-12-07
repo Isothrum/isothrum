@@ -41,6 +41,16 @@ Terraform), usable on any project of those formats.
   (`nodes/<node>/status`) with the run's credentials; a VM needs its guest's memory and 10% more
   (QEMU's share). A run the server can't be asked for, or that doesn't answer, goes on.
 
+### Fixed
+
+- **A started engine's wait ends after its three minutes, however long each ask takes.**
+  `start_engine` asked a started engine 90 times, 2 s apart, without counting the time each
+  ask's Docker CLI calls took: on Windows on Arm, Docker Desktop's engine never came up, each
+  ask's calls ran out of their probe's time (about 50 s an ask), and the wait said to be three
+  minutes lasted 76. The wait now ends at `docker::START_WAIT` (180 s) after the start steps,
+  an ask still running then cut short, and `StartFailed::NoAnswer`'s `waited` is the time
+  waited. `docker::START_TRIES` is deprecated: the wait may ask fewer times.
+
 ## [5.0.0] — 2026-12-05
 
 ### Changed
