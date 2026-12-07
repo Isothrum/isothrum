@@ -210,3 +210,96 @@ fn an_install_refused_here_is_its_users_and_vmwares_plugin_waits_for_it() {
         }]
     ));
 }
+
+/// Debian on arm64 (apt) with libvirt installed, and neither Vagrant nor its libvirt plugin, as
+/// the machine check finds it there.
+fn debian_arm64_without_vagrant() -> Machine {
+    let mut libvirt = status(Provider::Libvirt, true, Some(Unavailable::VagrantMissing));
+    libvirt.plugin = Some("vagrant-libvirt".into());
+    libvirt.plugin_installed = false;
+    libvirt.needs = needs(false, false, None);
+    let mut m = bare(HostOs::Linux, vec![libvirt]);
+    m.host.arch = crate::host::Arch::Arm64;
+    m.host.packages = Some(crate::host::Packages::Linux(crate::host::LinuxPackages::Apt));
+    m
+}
+
+/// Regression: on Debian arm64 the plan left Vagrant to its user as though the distribution were
+/// the reason, then installed libvirt's plugin with no Vagrant to install it (`vagrant is not
+/// available on this machine`). HashiCorp ships no Linux arm64 build: the plan says so, and the
+/// plugin waits for the check after its user's own Vagrant.
+#[test]
+fn on_linux_arm64_vagrant_is_its_users_for_want_of_a_build_and_no_plugin_comes_before_it() {
+    let m = debian_arm64_without_vagrant();
+    let o = options(&m, false);
+    let vagrant = Action::Manual {
+        interactions: Vec::new(),
+        reason: ManualReason::NoBuild,
+        dependency: Some(Dependency::Vagrant),
+        url: Some("https://developer.hashicorp.com/vagrant/install".into()),
+    };
+    assert_eq!(o.hypervisor, Some(Provider::Libvirt));
+    assert_eq!(o.hypervisors[0].vagrant, std::slice::from_ref(&vagrant));
+    assert_eq!(
+        left_alone(&vagrant),
+        Some(LeftAlone::NoBuild {
+            dependency: Some(Dependency::Vagrant)
+        })
+    );
+    assert!(
+        Dependency::Vagrant
+            .no_build(HostOs::Linux, crate::host::Arch::Arm64)
+            .is_some_and(|why| why.contains("arm64"))
+    );
+
+    // The setup's own hypervisor, and one asked for though neither wanted is offered here.
+    for asked in [&[][..], &[Provider::Hyperv, Provider::Virtualbox]] {
+        let p = plan(&m, &o, &wanted(&[SetupPath::Docker, SetupPath::Vm], asked));
+        let vm_steps: Vec<_> = p
+            .steps
+            .iter()
+            .filter(|s| !s.item.starts_with("docker") && !s.item.starts_with("engine:"))
+            .collect();
+        let expected: Vec<(&str, &Action)> = if asked.is_empty() { vec![("vagrant", &vagrant)] } else { Vec::new() };
+        assert_eq!(vm_steps.iter().map(|s| (s.item.as_str(), &s.action)).collect::<Vec<_>>(), expected, "{asked:?}");
+    }
+    let none_offered = plan(&m, &o, &wanted(&[SetupPath::Vm], &[Provider::Hyperv, Provider::Virtualbox]));
+    assert_eq!(none_offered.hypervisor, None);
+    assert_eq!(
+        none_offered.passed_over,
+        [(Provider::Hyperv, PassedOver::NotOffered), (Provider::Virtualbox, PassedOver::NotOffered)]
+    );
+
+    // Once its user installed a Vagrant of their own, the next check's plan installs the plugin.
+    let mut theirs = m.clone();
+    theirs.providers[0].needs = needs(true, false, None);
+    let after_theirs = plan_of(&theirs, &wanted(&[SetupPath::Vm], &[]));
+    assert_eq!(steps(&after_theirs), named(&[("plugin:vagrant-libvirt", "plugin")]));
+
+    // On amd64 the setup installs Vagrant, then the plugin through it.
+    let mut amd64 = m;
+    amd64.host.arch = crate::host::Arch::Amd64;
+    let on_amd64 = plan_of(&amd64, &wanted(&[SetupPath::Vm], &[]));
+    assert_eq!(steps(&on_amd64), named(&[("vagrant", "install"), ("plugin:vagrant-libvirt", "plugin")]));
+}
+
+/// Vagrant on a Linux without apt or dnf is its user's for the distribution, with no plugin before
+/// it either.
+#[test]
+fn a_vagrant_left_to_its_user_for_the_distribution_has_no_plugin_planned_before_it() {
+    let mut m = debian_arm64_without_vagrant();
+    m.host.arch = crate::host::Arch::Amd64;
+    m.packages_installed = false;
+    let vagrant = &options(&m, false).hypervisors[0].vagrant;
+    assert!(
+        matches!(
+            &vagrant[..],
+            [Action::Manual {
+                reason: ManualReason::Distribution,
+                dependency: Some(Dependency::Vagrant),
+                ..
+            }]
+        ),
+        "{vagrant:?}"
+    );
+}

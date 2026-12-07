@@ -52,6 +52,9 @@ pub enum PassedOver {
     },
     /// A setup doesn't install on this Linux distribution yet: its user installs it.
     Distribution,
+    /// Its vendor ships no build for this OS and CPU that a setup installs: its user gets one
+    /// themselves, where they can.
+    NoBuild,
     /// It can't run here.
     CantRun {
         /// Why.
@@ -88,6 +91,12 @@ pub enum LeftAlone {
         /// The tool, when it is one a setup installs elsewhere.
         dependency: Option<Dependency>,
     },
+    /// Its vendor ships no build of `dependency` for this OS and CPU that a setup installs
+    /// ([`Dependency::no_build`] says why): its user gets one themselves, where they can.
+    NoBuild {
+        /// The tool.
+        dependency: Option<Dependency>,
+    },
     /// Its user gets it from its vendor: the page, when there is one.
     LinksOut {
         /// The vendor's page.
@@ -119,6 +128,11 @@ pub fn left_alone(action: &Action) -> Option<LeftAlone> {
             ..
         } => LeftAlone::Distribution { dependency: *dependency },
         Action::Manual {
+            reason: ManualReason::NoBuild,
+            dependency,
+            ..
+        } => LeftAlone::NoBuild { dependency: *dependency },
+        Action::Manual {
             reason: ManualReason::Vendor,
             url,
             ..
@@ -141,6 +155,9 @@ fn not_settable(option: &HypervisorOption) -> Option<PassedOver> {
             reason: ManualReason::Distribution,
             ..
         } => Some(PassedOver::Distribution),
+        Action::Manual {
+            reason: ManualReason::NoBuild, ..
+        } => Some(PassedOver::NoBuild),
         // A restart sets up one blocked until it (VirtualBox's driver, built for a newer kernel).
         Action::Blocked { reason } if !action.ends_pass() => Some(PassedOver::CantRun { reason: reason.clone() }),
         _ => None,
@@ -183,12 +200,13 @@ fn pick_hypervisor(o: &Options, wanted: &[Provider]) -> (Option<Provider>, Vec<(
     (chosen, passed_over)
 }
 
-/// Whether `action` is Docker's own install left to its user (a distribution without apt or dnf).
+/// Whether `action` is Docker's own install left to its user (a distribution without apt or dnf,
+/// no build for this CPU).
 fn docker_install(action: &Action) -> bool {
     matches!(
         action,
         Action::Manual {
-            reason: ManualReason::Distribution,
+            reason: ManualReason::Distribution | ManualReason::NoBuild,
             ..
         }
     )
