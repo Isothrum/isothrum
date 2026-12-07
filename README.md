@@ -100,9 +100,10 @@ All crates share one version. `xtask` is not published.
 
 ## Stability
 
-Isothrum follows Semantic Versioning. Within a major version, the Rust API of the published crates,
-the CLI's commands, flags and exit codes, the JSON event and status schemas, the error and warning
-codes and the `record.json` format don't break; CI checks the Rust API with `cargo semver-checks`.
+Isothrum follows Semantic Versioning for what its users run and read: within a major version, the
+CLI's commands, flags and exit codes, the JSON event and status schemas, the error and warning codes
+and the `record.json` format don't break. The crates' Rust API is not part of that promise: it may
+change in any release, so a program built on the crates pins their exact version.
 The details, the MSRV policy and the supported releases are in [Policies](docs/policies.md).
 
 ## Security, support and contributing

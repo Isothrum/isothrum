@@ -3,8 +3,8 @@
 //! step is named and runs whatever the others did; the end is one line per step and a non-zero
 //! exit when any is red.
 //!
-//! A step whose tool isn't installed (cargo-deny, cargo-machete, typos, cargo-semver-checks,
-//! cargo-nextest, the 1.90 toolchain, the Windows target and its C compiler) is red, saying what to
+//! A step whose tool isn't installed (cargo-deny, cargo-machete, typos, cargo-nextest,
+//! the 1.90 toolchain, the Windows target and its C compiler) is red, saying what to
 //! install: a check that didn't run proves nothing, so it never passes for one that did.
 
 use std::path::Path;
@@ -74,7 +74,7 @@ const WINDOWS: (&str, &[&str]) = ("x86_64-pc-windows-gnu", &["x86_64-w64-mingw32
 const MSRV: &str = "1.90";
 
 /// Every step, in the order they run.
-const STEPS: [Step; 17] = [
+const STEPS: [Step; 16] = [
     Step {
         name: "fetch",
         fast: true,
@@ -186,13 +186,6 @@ const STEPS: [Step; 17] = [
         fast: true,
         needs: Needs::Target(WINDOWS.0, WINDOWS.1),
         run: |r| cargo(r, &["clippy", "--workspace", "--all-targets", "--target", WINDOWS.0, "--", "-D", "warnings"]),
-        only_on: None,
-    },
-    Step {
-        name: "semver",
-        fast: false,
-        needs: Needs::CargoTool("semver-checks"),
-        run: semver,
         only_on: None,
     },
     Step {
@@ -339,57 +332,10 @@ fn msrv(root: &Path) -> Res<bool> {
     )
 }
 
-/// The library API against each crate's latest release on crates.io (cargo-semver-checks), the
-/// crates with no library API or no release yet left out. The release type comes from the
-/// workspace version: when it is still the published one, the changes are checked as a patch, so
-/// a breaking change fails until the version is raised on purpose. One exception, decided for the
-/// release after 1.x: while crates.io's latest is a 1.x, the unreleased changes are checked as the
-/// 2.0.0 major they are. Once 2.0.0 is published, the exception no longer matches.
 /// The tests' line coverage floor for the `coverage` step, in percent: about a point under what dev
 /// measures (88.38%, macOS, 2026-11-16, the xtask left out), raised as it rises, never lowered to
 /// let a change in.
 const COVERAGE_FLOOR: &str = "87.4";
-
-fn semver(root: &Path) -> Res<bool> {
-    let answer = process::output(Command::new("curl").args([
-        "-fsS",
-        "-A",
-        "isothrum-xtask (https://github.com/Isothrum/isothrum)",
-        "https://crates.io/api/v1/crates/isothrum-runner",
-    ]))?;
-    let published = latest_release(&answer)?;
-    println!("latest isothrum-runner on crates.io: {published}");
-    let mut args = vec!["semver-checks", "--workspace"];
-    // isothrum-cli is a binary (no library API); xtask is not published; isothrum-client and
-    // isothrum-service have no release on crates.io yet: no baseline.
-    for crate_name in SEMVER_LEFT_OUT {
-        args.extend(["--exclude", crate_name]);
-    }
-    args.extend(release_type(&published));
-    process::passed(process::cargo(root).args(&args))
-}
-
-/// The crates `semver` leaves out: no library API, or no release to compare with yet.
-const SEMVER_LEFT_OUT: [&str; 4] = ["isothrum-cli", "isothrum-client", "isothrum-service", "xtask"];
-
-/// crates.io's latest stable version, from its crate answer.
-fn latest_release(answer: &str) -> Res<String> {
-    let v: serde_json::Value = serde_json::from_str(answer)?;
-    v.get("crate")
-        .and_then(|c| c.get("max_stable_version"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| format!("no max_stable_version in crates.io's answer: {answer}").into())
-}
-
-/// `--release-type major` while crates.io's latest is a 1.x, nothing after.
-fn release_type(published: &str) -> Vec<&'static str> {
-    if published.starts_with("1.") {
-        vec!["--release-type", "major"]
-    } else {
-        Vec::new()
-    }
-}
 
 /// shellcheck over every hook and the set-up script, then the hooks' own test (gitleaks on PATH,
 /// as the pre-push runs it).
@@ -500,7 +446,6 @@ mod tests {
             "machete",
             "deny",
             "msrv",
-            "semver",
             "generator-free",
             "hooks",
             "windows-binary",
@@ -539,17 +484,6 @@ mod tests {
             ]
         );
         assert!(!summary(&[("deny", Outcome::Missing("x".into()))]).1, "a step that didn't run never passes");
-    }
-
-    #[test]
-    fn the_semver_step_checks_a_1x_release_as_a_major_and_a_later_one_as_the_version_says() {
-        let answer = r#"{"crate":{"name":"isothrum-runner","max_stable_version":"1.4.2"}}"#;
-        assert_eq!(latest_release(answer).ok().as_deref(), Some("1.4.2"));
-        let none = latest_release(r#"{"errors":[]}"#).unwrap_err().to_string();
-        assert!(none.starts_with("no max_stable_version in crates.io's answer"), "{none}");
-        assert_eq!(release_type("1.4.2"), ["--release-type", "major"]);
-        assert_eq!(release_type("2.0.0"), Vec::<&str>::new());
-        assert!(release_type("10.0.0").is_empty(), "a 10.x isn't a 1.x");
     }
 
     #[test]

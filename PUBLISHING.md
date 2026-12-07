@@ -64,8 +64,8 @@ publish (then its Trusted Publisher) before the workflow can publish it.
 1. Make sure every crate above exists on crates.io (a new name's first publish is by hand, above).
 2. Bump `[workspace.package].version` (and the path dependencies' `version` in
    `[workspace.dependencies]`). The version follows
-   [the policies](docs/policies.md): a change that breaks what they call stable is a major
-   (`cargo semver-checks` in CI says so for the Rust API).
+   [the policies](docs/policies.md): a change that breaks what they call stable is a major. The
+   crates' Rust API isn't among it: a change there alone is a minor (or a patch, for a fix).
 3. Check `cargo build --locked` passes, so `Cargo.lock` is the one the release builds with.
 4. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] — <date>` and open a new, empty
    `[Unreleased]` above it. The release notes are taken from that section.
