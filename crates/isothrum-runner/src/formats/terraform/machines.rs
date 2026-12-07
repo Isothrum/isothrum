@@ -42,7 +42,8 @@ pub(super) fn is_vm(kind: &str) -> bool {
 }
 
 /// Whether a resource of type `kind` is a container service ([`tf::SERVICE_TYPES`]): a machine
-/// that is its running task, reached through ECS Exec ([`super::ecs`]).
+/// that is its running container, reached through its cloud's exec ([`super::ecs`],
+/// [`super::container_apps`]; Cloud Run has none).
 pub(super) fn is_service(kind: &str) -> bool {
     tf::SERVICE_TYPES.contains(&kind)
 }
@@ -261,5 +262,9 @@ mod tests {
         assert!(VM_TYPES.is_sorted(), "kept sorted, for its search");
         assert!(is_service("aws_ecs_service") && !is_vm("aws_ecs_service"), "a service is a machine, not a VM");
         assert!(is_machine("aws_ecs_service") && is_machine("aws_instance") && !is_machine("aws_ecs_cluster"));
+        for kind in ["azurerm_container_app", "google_cloud_run_v2_service"] {
+            assert!(is_service(kind) && !is_vm(kind), "{kind} is a service");
+        }
+        assert!(!is_machine("azurerm_container_app_environment"));
     }
 }

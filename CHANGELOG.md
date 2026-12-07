@@ -26,8 +26,21 @@ Terraform), usable on any project of those formats.
   like the service. ECS Exec gives no exit status back and ends a session when its input ends:
   a command is handed over encoded, prints its status last, and its call's input is held open
   until it ends ([the module contract](docs/reference/terraform.md)).
-- **`Target::CloudContainers { cloud }`**: a cloud's container service. On AWS it needs the CLI
-  and its Session Manager plugin; a run that fails for want of the plugin names its requirement
+- **A Terraform module's Container Apps and Cloud Run services are machines.** Each managed
+  `azurerm_container_app` is a machine named after its resource, its replica reached through
+  `az containerapp exec` (the Azure CLI's own, nothing more to install): `exec` types the command
+  into the container's `sh`, encoded, and reads its output and its status between two lines it
+  prints, since the CLI runs one program with no arguments, reads its input from a terminal only
+  and gives no exit status back. `console` is the container's `sh` (a console as a user is
+  refused: the CLI passes no arguments). The container is the one `<machine>/<container>` names,
+  else the module's `containers` output's, else the app's first. Each managed
+  `google_cloud_run_v2_service` is a machine too, which nothing is run in: Cloud Run has no exec
+  ([the module contract](docs/reference/terraform.md)).
+- **`ProcessSpec::terminal_input`**: a tool's input a terminal of its own (a raw pseudo-terminal,
+  on Unix only), the given text typed into it and the terminal kept open until it exits, for a
+  tool that reads its input from a terminal only.
+- **`Target::CloudContainers { cloud }`**: a cloud's container service (ECS, Container Apps,
+  Cloud Run). It needs the cloud's CLI, and on AWS its Session Manager plugin; a run that fails for want of the plugin names its requirement
   (`Requirement::for_program("session-manager-plugin")`).
 - **`ProcessSpec::held_stdin`**: a tool's input a pipe kept open, with nothing written to it,
   until it exits, for a tool that ends its work when its input ends.
