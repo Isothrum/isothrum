@@ -7,15 +7,18 @@
 //! The VMs a step makes are those its plan creates (a plan run first, its lines unsaid: the apply
 //! plans again); each one's memory and node are read from the module's `*.tf` files, as bpg's
 //! (`memory { dedicated }`, `node_name`) and Telmate's (`memory`, `target_node`) resources write
-//! them: a number, or a variable the run gives (`TF_VAR_<name>`, else the variable's default),
-//! else the provider's default memory (512 MB). A VM whose node or memory is written some other
+//! them: a number, or a variable's value where Terraform would take it (the module folder's
+//! variable files, the run's `TF_VAR_<name>`, the variable's default), else the provider's
+//! default memory (512 MB). A VM whose node or memory is written some other
 //! way isn't counted. Each node is asked what it has free for them (`nodes/<node>/status`: the
 //! memory available where Proxmox VE 9 says it, else the free); they need their guests' memory and
 //! QEMU's share, [`OVERHEAD_PERCENT`] more.
 //!
 //! Nothing is refused for a run the server can't be asked for (no credentials, no endpoint, a
-//! certificate the run doesn't pin and the system doesn't trust) or that doesn't answer: the
-//! check is the runner's own, never a reason a run that would have started doesn't.
+//! certificate the run doesn't pin and the system doesn't trust, `TF_CLI_ARGS` that may give the
+//! variables), that doesn't answer, or whose credentials may not read a node's status: the check
+//! is the runner's own, never a reason a run that would have started doesn't. Only a sign-in the
+//! server refuses is said, as Terraform's would be.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -64,28 +67,65 @@ pub(super) struct Need {
 /// # Errors
 ///
 /// `server_full` as above; the plan's failure as the apply's would be; `server_auth_failed` when
-/// the server refuses the run's credentials.
+/// the server refuses the run's sign-in (a node's status it won't show is no reason to refuse);
+/// as the module's outputs fail to read, when they name its server.
 pub(super) async fn check(module: &Module<'_, '_>, state: StateAt<'_>, step: &str) -> Result<()> {
     let cx = module.cx;
-    let declared = declared(&cx.project.files, &|name| value(cx, name));
+    if cx.host_env.sets_terraform_args() {
+        tracing::debug!("`TF_CLI_ARGS` may give the module's variables: its VMs' memory isn't counted");
+        return Ok(());
+    }
+    let values = Values::of(cx);
+    let declared = declared(&cx.project.files, &|name| values.get(cx, name));
     if declared.is_empty() {
         return Ok(());
     }
+    let Some((api, credentials)) = server(module, state).await? else {
+        return Ok(());
+    };
+    let needs = made_by_plan(module, state, &declared).await?;
+    if needs.is_empty() {
+        return Ok(());
+    }
+    room_on_nodes(&api, &credentials, needs, step).await
+}
+
+/// The Proxmox VE server the run names and how to sign in to it, as [`screen`] reads them; none
+/// when the run gives no credentials, no server, or a pin that isn't one (said).
+///
+/// # Errors
+///
+/// As the module's outputs fail to read, when the run's values don't name the server.
+async fn server(module: &Module<'_, '_>, state: StateAt<'_>) -> Result<Option<(Api, proxmox::Credentials)>> {
+    let cx = module.cx;
     let Some(credentials) = screen::credentials(cx) else {
         tracing::debug!("the run gives no Proxmox VE credentials: its node's memory isn't asked");
-        return Ok(());
+        return Ok(None);
     };
     let trust = match screen::trust(cx) {
         Ok(trust) => trust,
         Err(e) => {
             tracing::warn!(error = %e, "Proxmox VE's node memory isn't asked");
-            return Ok(());
+            return Ok(None);
         }
     };
-    let Some(api) = cx.var("PROXMOX_VE_ENDPOINT").or_else(|| cx.var("PM_API_URL")).and_then(|e| Api::at(&e, trust)) else {
-        tracing::debug!("the run names no Proxmox VE server: its node's memory isn't asked");
-        return Ok(());
+    let endpoint = match screen::endpoint_var(cx) {
+        Some(endpoint) => Some(endpoint),
+        None => screen::endpoint_output(module, state).await?,
     };
+    let Some(api) = endpoint.and_then(|e| Api::at(&e, trust)) else {
+        tracing::info!("the run names no Proxmox VE server: its node's memory isn't asked");
+        return Ok(None);
+    };
+    Ok(Some((api, credentials)))
+}
+
+/// What the Proxmox VE VMs the module's plan creates need, by node ([`needs`]).
+///
+/// # Errors
+///
+/// The plan's failure, as the apply's would be.
+async fn made_by_plan(module: &Module<'_, '_>, state: StateAt<'_>, declared: &BTreeMap<String, Declared>) -> Result<BTreeMap<String, Need>> {
     let planned = tf::plan(&module.call(PLAN_LIMIT, &crate::formats::discard), state)
         .await
         .map_err(|e| module.error("plan", e))?;
@@ -94,10 +134,35 @@ pub(super) async fn check(module: &Module<'_, '_>, state: StateAt<'_>, step: &st
         .filter(|p| screen::is_proxmox(Some(&p.kind)) && p.action == tf::Action::Create)
         .map(|p| (p.address.as_str(), p.kind.as_str()))
         .collect();
-    for (node, need) in needs(&declared, &made) {
-        let free = match free_on(&api, &credentials, &node).await {
-            Ok(free) => free,
-            Err(proxmox::Failure::Refused(status)) => return Err(screen::refused(step, &api, status)),
+    Ok(needs(declared, &made))
+}
+
+/// Refuses step `step` when a node of `needs` hasn't the memory free for its new VMs, asked of
+/// `api` once signed in. A node whose status can't be read (the credentials may not audit it, it
+/// doesn't answer) isn't refused.
+///
+/// # Errors
+///
+/// `server_full`; `server_auth_failed` when the server refuses the sign-in.
+async fn room_on_nodes(api: &Api, credentials: &proxmox::Credentials, needs: BTreeMap<String, Need>, step: &str) -> Result<()> {
+    let signed = async {
+        let client = api.client()?;
+        let sign_in = client.sign_in(credentials).await?;
+        Ok::<_, proxmox::Failure>((client, sign_in))
+    };
+    let (client, sign_in) = match signed.await {
+        Ok(signed) => signed,
+        Err(proxmox::Failure::Refused(status)) => return Err(screen::refused(step, api, status)),
+        Err(e) => {
+            tracing::warn!(error = %e, "Proxmox VE couldn't be signed in to: its node's memory isn't asked");
+            return Ok(());
+        }
+    };
+    for (node, need) in needs {
+        let free = match client.node_memory(&sign_in, &node).await {
+            Ok(memory) => memory.for_vms(),
+            // Credentials the server took, without the right to read the node's status
+            // (Sys.Audit): the module's VMs may be made all the same.
             Err(e) => {
                 tracing::warn!(error = %e, node, "Proxmox VE's node memory couldn't be read: the apply goes on");
                 continue;
@@ -118,24 +183,42 @@ pub(super) async fn check(module: &Module<'_, '_>, state: StateAt<'_>, step: &st
     Ok(())
 }
 
-/// What node `node` has free for new VMs, in bytes.
-async fn free_on(api: &Api, credentials: &proxmox::Credentials, node: &str) -> std::result::Result<u64, proxmox::Failure> {
-    let client = api.client()?;
-    let sign_in = client.sign_in(credentials).await?;
-    Ok(client.node_memory(&sign_in, node).await?.for_vms())
+/// The values the module's variables take, as Terraform gives them (each place over the one
+/// before): the variable's default, the run's `TF_VAR_<name>`, `terraform.tfvars`,
+/// `terraform.tfvars.json`, then each `*.auto.tfvars` and `*.auto.tfvars.json` in the order of
+/// their names. Read once, each a string or a number; a file that doesn't read gives none.
+#[derive(Debug, Default)]
+struct Values {
+    /// The variables' defaults.
+    defaults: BTreeMap<String, String>,
+    /// What the module folder's variable files set.
+    files: BTreeMap<String, String>,
 }
 
-/// The value the run gives variable `name`: its `TF_VAR_<name>`, else the variable's default.
-fn value(cx: &ToolCx<'_>, name: &str) -> Option<String> {
-    cx.var(&format!("{TF_VAR_PREFIX}{name}")).or_else(|| {
-        let defaults = crate::project::variables::variables_of(&cx.project.dir).ok()?;
-        let default = defaults.into_iter().find(|v| v.name == name)?.default?;
-        match default {
-            serde_json::Value::String(s) => Some(s),
-            serde_json::Value::Number(n) => Some(n.to_string()),
-            _ => None,
+impl Values {
+    /// The values `cx`'s module reads.
+    fn of(cx: &ToolCx<'_>) -> Values {
+        let defaults = cx
+            .project
+            .variables()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| Some((v.name, super::required::scalar_json(&v.default?)?)))
+            .collect();
+        Values {
+            defaults,
+            files: super::required::set_by_files(&cx.project.dir),
         }
-    })
+    }
+
+    /// The value of variable `name`, the run's `TF_VAR_<name>` among them.
+    fn get(&self, cx: &ToolCx<'_>, name: &str) -> Option<String> {
+        self.files
+            .get(name)
+            .cloned()
+            .or_else(|| cx.var(&format!("{TF_VAR_PREFIX}{name}")))
+            .or_else(|| self.defaults.get(name).cloned())
+    }
 }
 
 /// What each node's new VMs (`made`: plan addresses and their types) need, by node: those whose
