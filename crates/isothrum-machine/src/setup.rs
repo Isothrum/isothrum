@@ -165,6 +165,9 @@ pub enum ManualReason {
     Vendor,
     /// A setup doesn't install on this Linux distribution yet (it installs through apt or dnf).
     Distribution,
+    /// Its vendor ships no build for this OS and CPU that a setup installs (Vagrant on Linux
+    /// arm64): [`Dependency::no_build`] says why. Its user gets one themselves, where they can.
+    NoBuild,
 }
 
 /// What each choice of a setup takes on this computer.
@@ -355,12 +358,14 @@ fn own_install(m: &Machine, dependency: Dependency) -> bool {
 }
 
 /// Installing `dependency` here: its install, or its user's to do where it is their own install
-/// ([`own_install`]), never an install that fails.
+/// ([`own_install`]), never an install that fails. Its vendor's missing build for this OS and CPU
+/// is said as such, whatever the package manager.
 fn install(m: &Machine, dependency: Dependency) -> Action {
     if own_install(m, dependency) {
+        let no_build = dependency.no_build(m.host.os, m.host.arch).is_some();
         return Action::Manual {
             interactions: Vec::new(),
-            reason: ManualReason::Distribution,
+            reason: if no_build { ManualReason::NoBuild } else { ManualReason::Distribution },
             dependency: Some(dependency),
             url: dependency.row().own_url.map(str::to_owned),
         };
@@ -494,29 +499,29 @@ fn by_hand(page: crate::install::VendorPage) -> Action {
 }
 
 /// What Vagrant needs to drive `p` ([`ProviderStatus::needs`]), each with the item it is about:
-/// `vagrant`, `vmware-utility`, `plugin:<name>`. A provider driven through VMware's utility gets
-/// neither the utility nor its plugin before its hypervisor is installed, and its plugin only in
-/// the same plan as the utility's install (or once the utility is there): the plugin without the
-/// utility breaks Vagrant for every provider ([`Unavailable::VmwarePluginWithoutUtility`]).
+/// `vagrant`, `vmware-utility`, `plugin:<name>`. The plugin comes only once Vagrant is there or
+/// installs in the same plan: Vagrant installs it, so while Vagrant is its user's own install (no
+/// build for this CPU, a distribution a setup doesn't install on) the plugin waits for the check
+/// after theirs. A provider driven through VMware's utility gets neither the utility nor its plugin
+/// before its hypervisor is installed, and its plugin only in the same plan as the utility's
+/// install (or once the utility is there): the plugin without the utility breaks Vagrant for every
+/// provider ([`Unavailable::VmwarePluginWithoutUtility`]).
 fn vagrant_steps(m: &Machine, p: &ProviderStatus) -> Vec<(String, Action)> {
+    let vagrant = install(m, Dependency::Vagrant);
     let through_utility = providers::needs_vmware_utility(p.provider);
     if through_utility && p.hypervisor != Some(true) {
-        return p
-            .needs
-            .contains(&Need::Vagrant)
-            .then(|| ("vagrant".to_owned(), install(m, Dependency::Vagrant)))
-            .into_iter()
-            .collect();
+        return p.needs.contains(&Need::Vagrant).then(|| ("vagrant".to_owned(), vagrant)).into_iter().collect();
     }
+    let vagrant_installs = !p.needs.contains(&Need::Vagrant) || matches!(vagrant, Action::Install { .. });
     let utility = install(m, Dependency::VmwareUtility);
     let utility_installs = !p.needs.contains(&Need::VmwareUtility) || matches!(utility, Action::Install { .. });
     p.needs
         .iter()
         .filter_map(|need| {
             Some(match need {
-                Need::Vagrant => ("vagrant".to_owned(), install(m, Dependency::Vagrant)),
+                Need::Vagrant => ("vagrant".to_owned(), vagrant.clone()),
                 Need::VmwareUtility => ("vmware-utility".to_owned(), utility.clone()),
-                Need::Plugin if through_utility && !utility_installs => return None,
+                Need::Plugin if !vagrant_installs || (through_utility && !utility_installs) => return None,
                 Need::Plugin => {
                     let plugin = p.plugin.clone()?;
                     (format!("plugin:{plugin}"), Action::Plugin { plugin })

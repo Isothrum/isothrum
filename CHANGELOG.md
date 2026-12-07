@@ -16,6 +16,11 @@ Terraform), usable on any project of those formats.
   outside Isothrum names it. A setup installs it on macOS (AWS's own signed package, linked
   onto `PATH`) and on Windows (winget's `Amazon.SessionManagerPlugin`); on Linux AWS ships it
   outside any repository, so it is its user's, from AWS's page.
+- **Breaking: `setup::ManualReason` has a new case, `NoBuild`** (`noBuild` on the wire): a tool a
+  setup leaves to its user because its vendor ships no build for this OS and CPU that a setup
+  installs (`Dependency::no_build` says why), not because of the distribution. A match on
+  `ManualReason` outside Isothrum names it. `setup::left_alone` says it as `LeftAlone::NoBuild`,
+  and a hypervisor passed over for it is `PassedOver::NoBuild`.
 
 ### Added
 
@@ -40,6 +45,16 @@ Terraform), usable on any project of those formats.
   unsaid), read each new VM's memory and node from the module's files, and ask its node
   (`nodes/<node>/status`) with the run's credentials; a VM needs its guest's memory and 10% more
   (QEMU's share). A run the server can't be asked for, or that doesn't answer, goes on.
+
+### Fixed
+
+- **A setup on Linux arm64 no longer plans a Vagrant plugin it can't install.** HashiCorp ships
+  no Linux arm64 build of Vagrant, so a setup leaves Vagrant to its user there; its plan still
+  installed the hypervisor's plugin next (`vagrant plugin install vagrant-libvirt`), which failed
+  with no Vagrant to run it, and said the distribution was why Vagrant was left. A plugin is
+  planned only once Vagrant is there or installs in the same plan (also on a Linux without apt or
+  dnf); the plan of the check after the user's own Vagrant installs it. Vagrant's manual step
+  says `NoBuild` there, not `Distribution`.
 
 ## [5.0.0] — 2026-12-05
 
