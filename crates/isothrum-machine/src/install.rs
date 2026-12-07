@@ -39,10 +39,12 @@ pub use interaction::{BROADCOM_DOWNLOADS, Interaction, OVFTOOL_PAGE, Prompt, VMW
 pub use mac_image::set_app_name;
 pub use steps::{Agreement, NotServed, Note, Step, StepFailed, command_line, run_step, run_steps, step};
 
-/// A tool a setup installs.
+/// A tool a setup installs. Outside Isothrum a match on it keeps a `_` arm: a tool added later
+/// is then a minor release.
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cfg_attr(any(test, feature = "ts-rs"), derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Dependency {
     /// Docker: Docker Desktop on macOS and Windows, Docker Engine on Linux.
     Docker,
@@ -153,6 +155,27 @@ const GCLOUD_NO_BUILD: &[NoBuild] = &[NoBuild {
 }];
 
 impl Dependency {
+    /// The tool as a person reads it in a sentence: "the AWS CLI", "Docker", "WSL 2".
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Dependency::Docker => "Docker",
+            Dependency::Vagrant => "Vagrant",
+            Dependency::Terraform => "Terraform",
+            Dependency::Virtualbox => "VirtualBox",
+            Dependency::Qemu => "QEMU",
+            Dependency::Utm => "UTM",
+            Dependency::Libvirt => "libvirt",
+            Dependency::Awscli => "the AWS CLI",
+            Dependency::SessionManagerPlugin => "the AWS CLI's Session Manager plugin",
+            Dependency::Azurecli => "the Azure CLI",
+            Dependency::Gcloud => "the Google Cloud CLI",
+            Dependency::Wsl => "WSL 2",
+            Dependency::VmwareUtility => "the Vagrant VMware Utility",
+            Dependency::Hyperv => "Hyper-V",
+        }
+    }
+
     /// Every tool, in the setup's order.
     pub const ALL: [Dependency; 14] = [
         Dependency::Docker,

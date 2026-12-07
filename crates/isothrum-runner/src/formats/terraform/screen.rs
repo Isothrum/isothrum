@@ -81,7 +81,7 @@ async fn target(cx: &ToolCx<'_>, machine: &str) -> Result<(Api, String, String)>
     if !host_name(&node) || id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
         return Err(no_console(machine, "its Proxmox VE node or VM id isn't one"));
     }
-    let endpoint = match cx.var("PROXMOX_VE_ENDPOINT").or_else(|| cx.var("PM_API_URL")) {
+    let endpoint = match endpoint_var(cx) {
         Some(e) => e,
         None => endpoint_output(&module, state).await?.ok_or_else(|| {
             no_console(
@@ -134,10 +134,7 @@ pub(super) async fn on_server(
         tracing::debug!("the run gives no Proxmox VE credentials: its VMs' states on the server aren't asked");
         return Ok(());
     };
-    let endpoint = cx
-        .var("PROXMOX_VE_ENDPOINT")
-        .or_else(|| cx.var("PM_API_URL"))
-        .or_else(|| outputs.get(ENDPOINT_OUTPUT).and_then(|o| o.value.as_str()).map(str::to_owned));
+    let endpoint = endpoint_var(cx).or_else(|| outputs.get(ENDPOINT_OUTPUT).and_then(|o| o.value.as_str()).map(str::to_owned));
     let trust = match trust(cx) {
         Ok(trust) => trust,
         Err(e) => {
@@ -206,8 +203,14 @@ fn reading(status: &str) -> MachineState {
     }
 }
 
+/// The server the run's values name: bpg's `PROXMOX_VE_ENDPOINT`, else Telmate's `PM_API_URL`
+/// (a module that takes it as a variable says it in its `proxmox_endpoint` output instead).
+pub(super) fn endpoint_var(cx: &ToolCx<'_>) -> Option<String> {
+    cx.var("PROXMOX_VE_ENDPOINT").or_else(|| cx.var("PM_API_URL"))
+}
+
 /// The module's `proxmox_endpoint` output, when it has one that is text.
-async fn endpoint_output(module: &Module<'_, '_>, state: StateAt<'_>) -> Result<Option<String>> {
+pub(super) async fn endpoint_output(module: &Module<'_, '_>, state: StateAt<'_>) -> Result<Option<String>> {
     if matches!(state, StateAt::File(file) if !file.exists()) {
         return Ok(None);
     }

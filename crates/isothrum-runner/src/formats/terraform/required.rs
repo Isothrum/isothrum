@@ -9,7 +9,11 @@
 //! `terraform.tfvars`, `terraform.tfvars.json` and `*.auto.tfvars` / `*.auto.tfvars.json`, read
 //! for the names they set only. `TF_CLI_ARGS` in the runner's environment may add `-var` and
 //! `-var-file`: nothing is refused then.
+//!
+//! The same files' strings and numbers are read here for what they set too ([`set_by_files`]), for
+//! the Proxmox VE memory check's values ([`super::headroom`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::Result;
@@ -93,6 +97,60 @@ fn hcl_names(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A JSON string or number as text.
+pub(super) fn scalar_json(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// What the variable files of module folder `dir` set, each a string or a number, the later
+/// file's over the earlier's, in Terraform's order.
+pub(super) fn set_by_files(dir: &Path) -> BTreeMap<String, String> {
+    let mut auto: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|f| f.ends_with(".auto.tfvars") || f.ends_with(".auto.tfvars.json"))
+        .collect();
+    auto.sort();
+    let mut set = BTreeMap::new();
+    for file in ["terraform.tfvars".to_owned(), "terraform.tfvars.json".to_owned()].into_iter().chain(auto) {
+        let Ok(text) = std::fs::read_to_string(dir.join(&file)) else { continue };
+        set.extend(if Path::new(&file).extension().is_some_and(|e| e == "json") {
+            json_values(&text)
+        } else {
+            hcl_values(&text)
+        });
+    }
+    set
+}
+
+/// The strings and numbers a `.tfvars.json` sets.
+fn json_values(text: &str) -> Vec<(String, String)> {
+    let Ok(serde_json::Value::Object(doc)) = serde_json::from_str(text) else {
+        return Vec::new();
+    };
+    doc.into_iter().filter_map(|(k, v)| Some((k, scalar_json(&v)?))).collect()
+}
+
+/// The strings and numbers a `.tfvars` sets.
+fn hcl_values(text: &str) -> Vec<(String, String)> {
+    let Ok(body) = hcl::parse(text) else { return Vec::new() };
+    body.attributes()
+        .filter_map(|a| {
+            let value = match a.expr() {
+                hcl::Expression::String(s) => s.clone(),
+                hcl::Expression::Number(n) => n.to_string(),
+                _ => return None,
+            };
+            Some((a.key().to_owned(), value))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,5 +218,22 @@ mod tests {
         names.sort();
         assert_eq!(names, ["region", "token"]);
         assert_eq!((json_names("[1, 2]"), json_names("not json")), (None, None));
+    }
+
+    #[test]
+    fn a_variable_file_sets_a_value_as_terraform_takes_it_the_later_over_the_earlier() {
+        let dir = isothrum_test_support::dir_with(&[
+            ("terraform.tfvars", "node = \"pve2\"\nbox_mb = 2048\nname = \"web\"\n"),
+            ("terraform.tfvars.json", r#"{"box_mb": 3072, "tags": ["a"]}"#),
+            ("b.auto.tfvars", "box_mb = 8192\n"),
+            ("a.auto.tfvars.json", r#"{"box_mb": 6144, "node": "pve3"}"#),
+            ("broken.auto.tfvars", "box_mb = = 1\n"),
+        ])
+        .unwrap();
+        let set = set_by_files(dir.path());
+        assert_eq!(set.get("box_mb").map(String::as_str), Some("8192"), "the last auto file's, by name");
+        assert_eq!(set.get("node").map(String::as_str), Some("pve3"), "an auto file over terraform.tfvars");
+        assert_eq!(set.get("name").map(String::as_str), Some("web"));
+        assert!(!set.contains_key("tags"), "a list isn't a value read here");
     }
 }

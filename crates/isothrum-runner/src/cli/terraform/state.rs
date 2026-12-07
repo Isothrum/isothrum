@@ -31,6 +31,8 @@ pub(crate) struct ServiceFacts {
     pub(crate) name: Option<String>,
     /// Its tasks take ECS Exec (`enable_execute_command`).
     pub(crate) exec: bool,
+    /// How many tasks it keeps running (`desired_count`): none runs at 0.
+    pub(crate) desired: Option<u64>,
 }
 
 /// The resource types that are a container service, each machine one of its tasks.
@@ -212,6 +214,7 @@ impl Attributes {
             cluster: scalar(self.rest.get("cluster")),
             name: scalar(self.rest.get("name")),
             exec: self.shaped::<bool>("enable_execute_command").unwrap_or(false),
+            desired: self.shaped::<u64>("desired_count"),
         })
     }
 

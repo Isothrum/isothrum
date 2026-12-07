@@ -21,6 +21,9 @@ Terraform), usable on any project of those formats.
   installs (`Dependency::no_build` says why), not because of the distribution. A match on
   `ManualReason` outside Isothrum names it. `setup::left_alone` says it as `LeftAlone::NoBuild`,
   and a hypervisor passed over for it is `PassedOver::NoBuild`.
+- **Breaking: `Dependency` is `#[non_exhaustive]`**, as `Packages` and `Host` are since 5.0.0: a
+  tool added later is then a minor release. Outside Isothrum a match on it keeps a `_` arm;
+  `Dependency::name` (below) says any tool.
 
 ### Added
 
@@ -30,7 +33,11 @@ Terraform), usable on any project of those formats.
   `<machine>/<container>` names, else the module's `containers` output's, else the one named
   like the service. ECS Exec gives no exit status back and ends a session when its input ends:
   a command is handed over encoded, prints its status last, and its call's input is held open
-  until it ends ([the module contract](docs/reference/terraform.md)).
+  until it ends ([the module contract](docs/reference/terraform.md)). A service that keeps no
+  task running (`desired_count = 0`) is a stopped machine; a service named by a key that holds
+  a `/` (`app["team/a"]`) is reached whole, its container split off only after the key.
+- **`Dependency::name`**: a tool as a person reads it in a sentence ("the AWS CLI", "WSL 2"),
+  the names the CLI's messages use.
 - **`Target::CloudContainers { cloud }`**: a cloud's container service. On AWS it needs the CLI
   and its Session Manager plugin; a run that fails for want of the plugin names its requirement
   (`Requirement::for_program("session-manager-plugin")`).
@@ -44,7 +51,12 @@ Terraform), usable on any project of those formats.
   found stopped. `up` and `update` of a Terraform module with Proxmox VE VMs plan first (its lines
   unsaid), read each new VM's memory and node from the module's files, and ask its node
   (`nodes/<node>/status`) with the run's credentials; a VM needs its guest's memory and 10% more
-  (QEMU's share). A run the server can't be asked for, or that doesn't answer, goes on.
+  (QEMU's share). A variable's value is the one Terraform takes: the module folder's
+  `terraform.tfvars`, `*.auto.tfvars` and their `.json` over the run's `TF_VAR_<name>`, over its
+  default. The server is the run's `PROXMOX_VE_ENDPOINT` or `PM_API_URL`, else the module's
+  `proxmox_endpoint` output. A run the server can't be asked for, that doesn't answer, whose
+  credentials may not read a node's status (no Sys.Audit), or whose `TF_CLI_ARGS` may give the
+  variables goes on; only a sign-in the server refuses is `server_auth_failed`.
 
 ### Fixed
 
