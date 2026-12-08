@@ -11,8 +11,24 @@ pub mod scripts;
 
 use scripts::{
     awscli_script, azurecli_script, docker_dnf_script, docker_script, gcloud_script, libvirt_dnf_script, libvirt_script, qemu_dnf_script, qemu_script,
-    terraform_dnf_script, terraform_script, vagrant_dnf_script, vagrant_script, virtualbox_dnf_script, virtualbox_script, vmware_utility_script,
+    terraform_dnf_script, terraform_script, vagrant_dnf_script, vagrant_script, vagrant_source_removal, vagrant_source_script, virtualbox_dnf_script,
+    virtualbox_script, vmware_utility_script,
 };
+
+/// Whether Vagrant's install on Linux on a CPU `arch` builds it from HashiCorp's source
+/// ([`scripts::vagrant_source_script`]): on arm64, which HashiCorp ships no Linux build for. Through
+/// apt only for now: a dnf distribution's is refused ([`Refusal::AptOnly`]).
+#[must_use]
+pub fn vagrant_from_source(arch: Arch) -> bool {
+    arch == Arch::Arm64
+}
+
+/// Whether `dep`'s install on Linux on `arch` is a folder of its own rather than its distribution's
+/// packages, which its removal deletes ([`Item::Tool`]): the AWS CLI's (Amazon's bundle), and a
+/// Vagrant built from source ([`vagrant_from_source`]).
+pub(crate) fn own_folder(dep: Dependency, arch: Arch) -> bool {
+    dep == Dependency::Awscli || (dep == Dependency::Vagrant && vagrant_from_source(arch))
+}
 
 /// The proxy variables a root step is handed: apt and curl need them behind a corporate proxy, and
 /// pkexec clears the environment.
@@ -145,6 +161,10 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, user: Op
                 os: HostOs::Linux,
             });
         }
+        // On arm64, built from HashiCorp's source: HashiCorp's repositories serve no arm64 Vagrant,
+        // and the distribution's is older than projects need. Through apt only for now.
+        (Dependency::Vagrant, LinuxPackages::Apt) if vagrant_from_source(arch) => vagrant_source_script(),
+        (Dependency::Vagrant, LinuxPackages::Dnf) if vagrant_from_source(arch) => return Err(Refusal::AptOnly { dependency: dep }),
         // From HashiCorp's apt repository, not the distribution's (older than projects need).
         (Dependency::Vagrant, LinuxPackages::Apt) => vagrant_script(),
         (Dependency::Vagrant, LinuxPackages::Dnf) => vagrant_dnf_script(),
@@ -170,7 +190,12 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, user: Op
         (Dependency::VmwareUtility, LinuxPackages::Apt) => vmware_utility_script(),
         (Dependency::Azurecli | Dependency::Gcloud | Dependency::VmwareUtility, LinuxPackages::Dnf) => return Err(Refusal::AptOnly { dependency: dep }),
     };
-    let step = root.step(script)?;
+    let mut step = root.step(script)?;
+    if dep == Dependency::Vagrant && vagrant_from_source(arch) {
+        step.note = Some(super::steps::Note::VagrantFromSource {
+            version: scripts::VAGRANT_SOURCE_VERSION,
+        });
+    }
     // Docker's install stops, changing nothing, outside the distributions it serves.
     Ok(vec![if dep == Dependency::Docker {
         step.not_served(super::steps::NotServed::DockerDistribution)
@@ -183,9 +208,10 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, user: Op
 /// record has it), and of nothing else: those of its packages ([`super::added::packages`]: a name
 /// on record that isn't one of them is never removed) through the package manager that installed
 /// them (a tool installed through dnf removed with `apt-get remove` failed with `apt-get: not
-/// found`); the AWS CLI's folder when the install added it. The package manager would take away
-/// with them every package that needs one of them, whoever installed it: the removal stops,
-/// removing nothing, when it would (`removal_script`).
+/// found`); the AWS CLI's folder when the install added it, and a Vagrant's built from source
+/// ([`vagrant_from_source`]). The package manager would take away with them every package that
+/// needs one of them, whoever installed it: the removal stops, removing nothing, when it would
+/// (`removal_script`).
 ///
 /// # Errors
 ///
@@ -193,13 +219,18 @@ pub fn install(dep: Dependency, packages: Option<Packages>, arch: Arch, user: Op
 /// here.
 pub fn uninstall(dep: Dependency, packages: Option<Packages>, added: &[Item], root: &Root) -> Result<Vec<Step>, Refusal> {
     dep.runs_here(HostOs::Linux)?;
+    let tool = added.contains(&Item::Tool(dep));
     // AWS CLI is a folder on every distribution.
     if dep == Dependency::Awscli {
-        return if added.contains(&Item::Tool(dep)) {
+        return if tool {
             Ok(vec![root.step(RootScript::new(AWS_CLI_REMOVAL))?])
         } else {
             Err(Refusal::NothingAdded { dependency: dep })
         };
+    }
+    // A Vagrant built from source is on record as the tool itself; HashiCorp's, as its package.
+    if dep == Dependency::Vagrant && tool {
+        return Ok(vec![root.step(vagrant_source_removal())?]);
     }
     let manager = linux(dep, packages)?;
     let own = super::added::packages(dep, manager);

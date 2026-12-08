@@ -30,6 +30,18 @@ Vagrant.configure("2") do |config|
       override.vm.hostname = nil
     end
 
+    # libvirt on an arm64 Linux computer refuses vagrant-libvirt's defaults, an x86 PC's: UEFI
+    # firmware (Debian's and Ubuntu's `qemu-efi-aarch64`) with its variables made by libvirt, no
+    # PS/2 mouse, and the CPU as KVM has it. Vagrant's Ruby runs on that computer: its platform tells.
+    server.vm.provider "libvirt" do |lv|
+      if RUBY_PLATFORM.start_with?("aarch64")
+        lv.loader = "/usr/share/AAVMF/AAVMF_CODE.fd"
+        lv.nvram = ""
+        lv.inputs = []
+        lv.cpu_mode = "host-passthrough"
+      end
+    end
+
     # Runs at the first `up`, and again at `isothrum provision`.
     server.vm.provision "shell", inline: <<~SHELL
       echo "set up by Vagrant's shell provisioner" > /etc/greeting
