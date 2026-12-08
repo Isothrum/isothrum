@@ -518,9 +518,20 @@ impl<'r> Running<'r> {
     ///
     /// Where the format has no way in.
     pub async fn console_command(&self, machine: &str, user: Option<&str>) -> Result<ShellCommand> {
+        self.console_command_with(machine, user, &RunOptions::new()).await
+    }
+
+    /// [`Run::console_command`], its tool given `opts`' values and secrets beside the ones the
+    /// run's record keeps: what a run's tool reads to reach its machines (an ESXi host's password,
+    /// which `vagrant ssh` needs to find a VM's address there) and the record doesn't keep.
+    ///
+    /// # Errors
+    ///
+    /// Where the format has no way in.
+    pub async fn console_command_with(&self, machine: &str, user: Option<&str>, opts: &RunOptions) -> Result<ShellCommand> {
         let user = user.map(crate::console::check_name).transpose()?;
         let paths = Quiet::of(self);
-        let cx = paths.cx(self, self.tool_env(&RunOptions::new())?);
+        let cx = paths.cx(self, self.tool_env(opts)?);
         self.driver.console(&cx, machine, user).await
     }
 }

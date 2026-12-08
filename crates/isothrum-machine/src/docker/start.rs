@@ -14,6 +14,8 @@
 
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use super::{Engine, NoAnswer, daemon_info, daemon_os, engine_context, use_engine};
 use crate::context::Context;
 use crate::host::HostOs;
@@ -21,9 +23,9 @@ use crate::install::Elevation;
 use crate::install::{Step, StepFailed, run_steps, step};
 use crate::providers;
 
-/// How many times a started engine is asked whether it answers, [`START_POLL`] apart: three
-/// minutes in all.
-pub const START_TRIES: u32 = 90;
+/// How long a started engine is waited for: asked whether it answers, [`START_POLL`] apart, until
+/// it does or this is over, however long each ask takes (one still running then is cut short).
+pub const START_WAIT: Duration = Duration::from_secs(180);
 
 /// How long between two of those asks.
 pub const START_POLL: Duration = Duration::from_secs(2);
@@ -95,11 +97,12 @@ pub enum StartFailed {
         /// again, a new login doesn't.
         lingers: bool,
     },
-    /// Started, it gave no answer within [`START_TRIES`] asks: why the last one failed.
+    /// Started, it gave no answer within [`START_WAIT`]: why the last ask failed.
     NoAnswer {
         /// The engine.
         engine: Engine,
-        /// How long it was waited for.
+        /// How long it was waited for, from the end of its start steps: [`START_WAIT`], however
+        /// long each ask took.
         waited: Duration,
         /// The last ask's reason.
         last: String,
@@ -172,26 +175,40 @@ pub async fn start_engine(cx: &Context, engine: Engine, elevation: Elevation, on
         return Err(missing);
     }
     run_steps(cx, &steps, on_line).await.map_err(StartFailed::Step)?;
+    let started = Instant::now();
+    let deadline = started + START_WAIT;
     let mut last = String::new();
-    for tried in 1..=START_TRIES {
-        // Its context appears once it is up: Docker is pointed at it, then its daemon asked.
-        // Not up yet, it has no context to use: its daemon's answer below says how it is.
-        drop(use_engine(cx, engine).await);
-        match daemon_os(cx).await {
-            Ok(_) => return Ok(()),
-            Err(NoAnswer::Denied(said)) => return Err(StartFailed::Denied(said)),
-            Err(why) => last = why.to_string(),
+    while Instant::now() < deadline {
+        // Each ask is cut short at the deadline: its Docker CLI calls, each given a probe's time
+        // and made again once when they run out of it, can take a minute and more on an engine
+        // that never comes up.
+        match tokio::time::timeout_at(deadline, ask_started(cx, engine)).await {
+            Err(_) => break,
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(NoAnswer::Denied(said))) => return Err(StartFailed::Denied(said)),
+            Ok(Err(why)) => last = why.to_string(),
         }
-        if let Some(waiting) = waits_for_user(cx, engine, START_POLL * tried) {
+        if let Some(waiting) = waits_for_user(cx, engine, started.elapsed()) {
             return Err(waiting);
         }
-        tokio::time::sleep(START_POLL).await;
+        tokio::time::sleep_until(deadline.min(Instant::now() + START_POLL)).await;
+    }
+    if last.is_empty() {
+        last = format!("the Docker CLI gave no answer within {} s", START_WAIT.as_secs());
     }
     Err(StartFailed::NoAnswer {
         engine,
-        waited: START_POLL * START_TRIES,
+        waited: started.elapsed(),
         last,
     })
+}
+
+/// Whether a started `engine`'s daemon answers: its context appears once it is up, so Docker is
+/// pointed at it, then its daemon asked. Not up yet, it has no context to use: its daemon's
+/// answer says how it is.
+async fn ask_started(cx: &Context, engine: Engine) -> Result<String, NoAnswer> {
+    drop(use_engine(cx, engine).await);
+    daemon_os(cx).await
 }
 
 /// Why Docker Desktop on Linux can't open `/dev/kvm` once its user service starts, when it can't
@@ -560,5 +577,40 @@ mod tests {
         };
         assert_eq!((engine, waited), (Engine::Colima, Duration::from_secs(180)));
         assert!(last.contains("Cannot connect"), "{last}");
+    }
+
+    /// Regression (Windows on Arm, Docker Desktop whose engine never came up): each ask's Docker
+    /// CLI calls ran out of their probe's time, about 50 s an ask, and a wait said to be three
+    /// minutes lasted 76, its 90 asks made in full. It ends at [`START_WAIT`] however long each
+    /// ask takes, the one still running then cut short, and says how long it waited.
+    #[tokio::test(start_paused = true)]
+    async fn a_started_engine_whose_cli_answers_late_is_given_up_on_at_the_end_of_the_wait() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // Once Colima is started, its CLI answers late: within a probe's time, or never.
+        for (late, said) in [
+            (Duration::from_secs(20), "Cannot connect"),
+            (Duration::from_secs(3600), "no answer within 25 s"),
+        ] {
+            let open = AtomicBool::new(false);
+            let fake = FakeProcesses::model(move |call| {
+                if call.program == "colima" {
+                    open.store(true, Ordering::SeqCst);
+                    return Reply::ok("");
+                }
+                let down = Reply::fail(1, "Cannot connect to the Docker daemon");
+                if open.load(Ordering::SeqCst) { down.after(late) } else { down }
+            });
+            let started = Instant::now();
+            let err = start_engine(&cx(HostOs::Macos, fake), Engine::Colima, Elevation::Prompt, &mut |_| {})
+                .await
+                .unwrap_err();
+            assert_eq!(started.elapsed(), START_WAIT, "{late:?}");
+            let StartFailed::NoAnswer { waited, last, .. } = &err else {
+                panic!("{late:?}: {err:?}")
+            };
+            assert_eq!(*waited, START_WAIT, "{late:?}");
+            assert!(last.contains(said), "{late:?}: {last}");
+            assert!(err.to_string().contains("within 180 s"), "{err}");
+        }
     }
 }

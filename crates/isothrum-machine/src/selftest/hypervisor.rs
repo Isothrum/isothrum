@@ -217,6 +217,23 @@ pub fn has_private_network(p: Provider) -> bool {
 /// The Hyper-V switch the test VM joins: Windows' own NAT switch (Windows 10 and 11).
 pub const HYPERV_SWITCH: &str = "Default Switch";
 
+/// What libvirt on an arm64 Linux computer needs of a VM that vagrant-libvirt's defaults (an x86
+/// PC's) don't give, asked where Vagrant runs (its Ruby's platform is the computer's): UEFI
+/// firmware as flash, its variables made by libvirt from the firmware's own template (`nvram`
+/// empty; the firmware alone, as ROM, is refused: "ACPI requires UEFI on this architecture"); no
+/// PS/2 mouse, which QEMU for arm64 hasn't ("ps2 is not supported by this QEMU binary"); and the
+/// CPU as KVM has it (libvirt has no `host-model`, vagrant-libvirt's default, for an aarch64 KVM
+/// domain). The firmware is where Debian and Ubuntu install it (`qemu-efi-aarch64`, which libvirt's
+/// QEMU recommends). Seen on Debian 13 arm64 with vagrant-libvirt 0.12.2: each default refused, then
+/// `generic/alpine319` booted with these (under emulation: that computer has no KVM).
+const LIBVIRT_ARM64: &str = r#"    if RUBY_PLATFORM.start_with?("aarch64")
+      h.loader = "/usr/share/AAVMF/AAVMF_CODE.fd"
+      h.nvram = ""
+      h.inputs = []
+      h.cpu_mode = "host-passthrough"
+    end
+"#;
+
 /// The test's Vagrantfile: `vm` booted from `name` on `p`, at `address` on a private network when
 /// it gets one. The VM boots as any deployment's VMs do: on QEMU with the hypervisor's
 /// acceleration (vagrant-qemu's default), never software emulation, which boots where no
@@ -260,7 +277,7 @@ pub fn vagrantfile(vm: &TestVm<'_>, p: Provider, name: &str, address: Option<&st
         Provider::VmwareDesktop => format!(
             "    h.vmx[\"displayName\"] = \"{named}\"\n    h.memory = 512\n    h.force_vmware_license = \"workstation\" unless RUBY_PLATFORM.include?(\"darwin\")\n"
         ),
-        Provider::Libvirt => format!("    h.default_prefix = \"{}-\"\n    h.memory = 512\n", vm.hostname),
+        Provider::Libvirt => format!("    h.default_prefix = \"{}-\"\n    h.memory = 512\n{LIBVIRT_ARM64}", vm.hostname),
         Provider::Hyperv => format!("    h.vmname = \"{named}\"\n"),
         Provider::Utm => format!("    h.name = \"{named}\"\n"),
         // vagrant-qemu's default is 4G, much more than a test VM needs.

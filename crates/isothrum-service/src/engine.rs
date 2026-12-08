@@ -91,6 +91,19 @@ pub trait Engine: Send + Sync + 'static {
         Box::pin(async { Err(unsupported("consoles")) })
     }
 
+    /// [`Engine::console_command`], the run's tool given `options`' values and secrets; by
+    /// default, the console without them.
+    fn console_command_with<'a>(
+        &'a self,
+        at: Opened<'a>,
+        options: &'a OpOptions,
+        machine: &'a str,
+        user: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ShellCommand, Refusal>> {
+        let _ = options;
+        self.console_command(at, machine, user)
+    }
+
     /// `machine`'s graphical console, its tunnel (when it has one) the caller's to keep; by
     /// default, none.
     fn graphical_console<'a>(&'a self, at: Opened<'a>, options: &'a OpOptions, machine: &'a str) -> BoxFuture<'a, Result<Console, Refusal>> {
@@ -289,6 +302,16 @@ impl Engine for RunnerEngine {
 
     fn console_command<'a>(&'a self, at: Opened<'a>, machine: &'a str, user: Option<&'a str>) -> BoxFuture<'a, Result<ShellCommand, Refusal>> {
         Box::pin(async move { Ok(self.reopen(at)?.console_command(machine, user).await?) })
+    }
+
+    fn console_command_with<'a>(
+        &'a self,
+        at: Opened<'a>,
+        options: &'a OpOptions,
+        machine: &'a str,
+        user: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ShellCommand, Refusal>> {
+        Box::pin(async move { Ok(self.reopen(at)?.console_command_with(machine, user, &run_options(options)).await?) })
     }
 
     fn graphical_console<'a>(&'a self, at: Opened<'a>, options: &'a OpOptions, machine: &'a str) -> BoxFuture<'a, Result<Console, Refusal>> {

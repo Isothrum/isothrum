@@ -35,6 +35,8 @@ pub(crate) struct ServiceFacts {
     /// (`enable_execute_command`), a container app's replicas always do, a Cloud Run service's
     /// never.
     pub(crate) exec: bool,
+    /// How many tasks it keeps running (`desired_count`): none runs at 0.
+    pub(crate) desired: Option<u64>,
 }
 
 /// The resource types that are a container service, each machine its running container: an ECS
@@ -222,6 +224,7 @@ impl Attributes {
                 "aws_ecs_service" => self.shaped::<bool>("enable_execute_command").unwrap_or(false),
                 _ => false,
             },
+            desired: self.shaped::<u64>("desired_count"),
         })
     }
 

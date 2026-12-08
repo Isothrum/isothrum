@@ -63,11 +63,14 @@ fn subscription_of(id: &str) -> Option<String> {
 ///
 /// `unsupported` when the state doesn't say the app's resource group or name.
 pub(super) fn target(held: &tf::Shown, outputs: &std::collections::BTreeMap<String, tf::Output>, machine: &str) -> Result<Option<Target>> {
-    let (name, container) = exec_session::split(machine);
-    let found = held.managed.iter().filter(|r| r.kind == KIND).find_map(|r| {
-        let facts = r.service.as_ref()?;
-        (super::machines::machine_name(&r.address, &r.kind) == name).then_some((r, facts))
-    });
+    let app_named = |name: &str| {
+        held.managed.iter().filter(|r| r.kind == KIND).find_map(|r| {
+            let facts = r.service.as_ref()?;
+            (super::machines::machine_name(&r.address, &r.kind) == name).then_some((r, facts))
+        })
+    };
+    let (name, container) = exec_session::split(machine, |m| app_named(m).is_some());
+    let found = app_named(name);
     let Some((resource, facts)) = found else { return Ok(None) };
     let no = |why: &str| Error::Unsupported {
         what: format!("reaching `{name}`: {why}"),

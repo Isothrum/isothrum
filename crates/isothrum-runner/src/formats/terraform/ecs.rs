@@ -57,11 +57,14 @@ fn region_of(arn: &str) -> Option<String> {
 ///
 /// `unsupported` when the service doesn't take ECS Exec, or the state doesn't say its cluster.
 pub(super) fn target(held: &tf::Shown, outputs: &std::collections::BTreeMap<String, tf::Output>, machine: &str) -> Result<Option<Target>> {
-    let (name, container) = exec_session::split(machine);
-    let found = held.managed.iter().filter(|r| r.kind == KIND).find_map(|r| {
-        let facts = r.service.as_ref()?;
-        (super::machines::machine_name(&r.address, &r.kind) == name).then_some(facts)
-    });
+    let service_named = |name: &str| {
+        held.managed.iter().filter(|r| r.kind == KIND).find_map(|r| {
+            let facts = r.service.as_ref()?;
+            (super::machines::machine_name(&r.address, &r.kind) == name).then_some(facts)
+        })
+    };
+    let (name, container) = exec_session::split(machine, |m| service_named(m).is_some());
+    let found = service_named(name);
     let Some(facts) = found else { return Ok(None) };
     let no = |why: &str| Error::Unsupported {
         what: format!("reaching `{name}`: {why}"),
@@ -161,18 +164,18 @@ fn wrapped(argv: &[String]) -> String {
 }
 
 /// What a session printed (`lines`, as the CLI and the plugin print them): the command's output,
-/// and its exit status from its last line; none when that line never came (the session ended
-/// first).
+/// after the plugin's banner, and its exit status from its last line; none when that line never
+/// came (the session ended first). Without the banner, every line is the command's.
 fn read_session(lines: &[String]) -> (String, Option<i32>) {
+    let lines: Vec<&str> = lines.iter().map(|l| l.trim_end_matches('\r')).collect();
+    // After the plugin's banner; all of it when the plugin words it otherwise.
+    let start = lines
+        .iter()
+        .position(|l| l.starts_with("Starting session with SessionId"))
+        .map_or(0, |at| at + 1);
     let mut out = Vec::new();
-    let mut started = false;
     let mut exit = None;
-    for line in lines {
-        let line = line.trim_end_matches('\r');
-        if !started {
-            started = line.starts_with("Starting session with SessionId");
-            continue;
-        }
+    for &line in lines.iter().skip(start) {
         if line.starts_with("Exiting session with sessionId") {
             break;
         }
@@ -284,6 +287,18 @@ mod tests {
             "the one named wins"
         );
         assert_eq!(target(&held, &none, "web").unwrap(), None, "not a service");
+        let keyed = shown(&serde_json::json!({ "values": { "root_module": { "resources": [
+            { "address": "aws_ecs_service.app[\"team/a\"]", "mode": "managed", "type": "aws_ecs_service", "index": "team/a",
+              "values": { "cluster": "stack", "name": "team-a", "enable_execute_command": true } }
+        ] } } }));
+        let whole = target(&keyed, &none, "app[\"team/a\"]").unwrap().expect("a keyed service");
+        assert_eq!(
+            (whole.service.as_str(), whole.container.as_str()),
+            ("team-a", "team-a"),
+            "its key's `/` isn't a container"
+        );
+        let sidecar = target(&keyed, &none, "app[\"team/a\"]/sidecar").unwrap().expect("a keyed service");
+        assert_eq!(sidecar.container, "sidecar");
         assert_eq!(target(&held, &none, "env").unwrap(), None, "a cluster isn't a machine");
         let err = target(&held, &none, "quiet").unwrap_err();
         assert!(err.to_string().contains("enable_execute_command"), "{err}");
@@ -323,6 +338,12 @@ mod tests {
             .map(str::to_owned)
             .to_vec();
         assert_eq!(read_session(&dropped).1, None, "no status: the session ended first");
+        let unbannered: Vec<String> = ["Session started: x", "ok", "isothrum-exit:0"].map(str::to_owned).to_vec();
+        assert_eq!(
+            read_session(&unbannered),
+            ("Session started: x\nok".to_owned(), Some(0)),
+            "a banner worded otherwise"
+        );
     }
 
     #[test]

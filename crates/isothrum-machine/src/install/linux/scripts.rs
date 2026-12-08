@@ -1,6 +1,7 @@
 //! The root scripts behind the installs on Linux: the vendors' apt and rpm repositories, and the
-//! distributions' own packages. Every repository's signing key is checked against its
-//! fingerprint, pinned here, before apt or dnf trusts it; no vendor install script runs as root.
+//! distributions' own packages; Vagrant on arm64 built from HashiCorp's source, whose archive's
+//! checksum is pinned here. Every repository's signing key is checked against its fingerprint,
+//! pinned here, before apt or dnf trusts it; no vendor install script runs as root.
 
 use crate::host::{HostOs, LinuxPackages};
 use crate::install::root::{NEED_CURL, NEED_GPG, NEED_UNZIP, RootScript, check_keys};
@@ -117,6 +118,99 @@ pub fn vagrant_script() -> RootScript {
         ..HASHICORP
     };
     RootScript::new(format!("{CODENAME}; {}; apt-get install -y vagrant", apt_repo_script(&VAGRANT)))
+}
+
+/// The Vagrant release a Linux arm64 install builds from HashiCorp's source
+/// ([`vagrant_source_script`]).
+pub const VAGRANT_SOURCE_VERSION: &str = "2.4.9";
+
+/// The SHA-256 of that release's source archive as GitHub serves it for its tag
+/// (`https://github.com/hashicorp/vagrant/archive/refs/tags/v2.4.9.tar.gz`, tag `v2.4.9` at
+/// 97d5ea2), read twice on 2026-12-08 with the same result. HashiCorp publishes no source archive
+/// with a signed checksum of its own (its release page lists only builds), so the archive is
+/// trusted only once it hashes to this. A new release pinned here changes both together.
+pub const VAGRANT_SOURCE_SHA256: &str = "c652f460b639c86f50d8bf77020d693bf17c2cea7e25d720aef5b2c3e6d93ff2";
+
+/// The folder a Vagrant built from source is installed in: its gems and theirs.
+pub const VAGRANT_SOURCE_DIR: &str = "/usr/local/vagrant";
+
+/// The command on `PATH` that runs it: a script that points Ruby at [`VAGRANT_SOURCE_DIR`]. Its
+/// last line runs Vagrant with them, by which an install or a removal knows the command is this
+/// install's.
+pub const VAGRANT_SOURCE_COMMAND: &str = "/usr/local/bin/vagrant";
+
+/// The line of [`VAGRANT_SOURCE_COMMAND`] that runs Vagrant with its gems.
+fn vagrant_source_runs() -> String {
+    format!(r#"GEM_HOME={VAGRANT_SOURCE_DIR} GEM_PATH={VAGRANT_SOURCE_DIR} exec {VAGRANT_SOURCE_DIR}/bin/vagrant "$@""#)
+}
+
+/// The shell that writes the command's text ([`VAGRANT_SOURCE_COMMAND`]) to the file `to`.
+fn write_vagrant_source_command(to: &str) -> String {
+    format!(
+        "printf '%s\\n' '#!/bin/sh' '# Vagrant {VAGRANT_SOURCE_VERSION}, built from the HashiCorp source by the guided setup: HashiCorp ships no Linux arm64 build.' '{}' >{to}",
+        vagrant_source_runs()
+    )
+}
+
+/// The shell test that the file `path` is a command [`write_vagrant_source_command`] wrote: one
+/// of its lines is [`vagrant_source_runs`].
+fn vagrant_source_wrote(path: &str) -> String {
+    format!("grep -qxF '{}' {path}", vagrant_source_runs())
+}
+
+/// Vagrant on Linux arm64, built from HashiCorp's source: HashiCorp ships no Linux arm64 build,
+/// and the distributions' own Vagrant is older than the 2.4.0 a run needs (Debian 13's 2.3.7
+/// adds a box's `x86_64` build on an arm64 computer). Through apt:
+///
+/// - the distribution's Ruby, which Vagrant's gemspec takes from 3.0 to 3.4 (another stops the
+///   install, saying so, before Vagrant's source is downloaded), with what its gems compile with
+///   (`build-essential`, Ruby's and OpenSSL's headers), and the programs Vagrant runs outside
+///   HashiCorp's installer, which brings its own (`bsdtar` from `libarchive-tools`, `curl`,
+///   `ssh`): Vagrant warns at every command while one is missing;
+/// - the release's source archive, checked against its pinned SHA-256
+///   ([`VAGRANT_SOURCE_SHA256`]) before anything in it runs, built into its gem;
+/// - that gem installed with its dependencies from rubygems.org (as `vagrant plugin install`
+///   gets a plugin's) into a new folder, swapped in for [`VAGRANT_SOURCE_DIR`] only once whole;
+/// - the command on `PATH` ([`VAGRANT_SOURCE_COMMAND`]) written last, and asked its version: the
+///   install ends once it answers with this release.
+///
+/// A [`VAGRANT_SOURCE_COMMAND`] that isn't this install's (someone's own) stops it before apt
+/// runs: it is never overwritten. The packages it installs stay at a removal
+/// ([`vagrant_source_removal`]): other tools share them.
+#[must_use]
+pub fn vagrant_source_script() -> RootScript {
+    // A format string `concat!` makes captures nothing: each argument is named.
+    RootScript::new(format!(
+        concat!(
+            r#"if [ -e {command} ] && ! {wrote}; then echo "{command} is another Vagrant's, not one this install wrote: it is left as it is. Nothing was installed." >&2; exit 1; fi; "#,
+            "{NEED_CURL}; apt-get update; apt-get install -y ruby ruby-dev build-essential libssl-dev libarchive-tools openssh-client ca-certificates; ",
+            r#"r="$(ruby -e 'print RUBY_VERSION')"; case "$r" in 3.[0-4].*) ;; *) echo "Vagrant {version} builds with Ruby 3.0 to 3.4, and this distribution's Ruby is $r. Install Vagrant yourself (https://developer.hashicorp.com/vagrant/install), then check again." >&2; exit 1 ;; esac; "#,
+            r#"curl -fsSL "https://github.com/hashicorp/vagrant/archive/refs/tags/v{version}.tar.gz" -o "$d/vagrant.tar.gz"; "#,
+            r#"echo "{sha}  $d/vagrant.tar.gz" | sha256sum -c --status - || {{ echo "Vagrant {version}'s source isn't the expected one (SHA-256 {sha}). Nothing was installed." >&2; exit 1; }}; "#,
+            r#"tar -xzf "$d/vagrant.tar.gz" -C "$d"; cd "$d/vagrant-{version}"; gem build vagrant.gemspec; "#,
+            r#"rm -rf {dir}.new; gem install --no-document --no-user-install --install-dir {dir}.new --bindir {dir}.new/bin vagrant-{version}.gem; rm -rf {dir}; mv {dir}.new {dir}; "#,
+            r#"{write}; chmod 755 {command}.new; mv -f {command}.new {command}; "#,
+            r#"v="$({command} --version)"; [ "$v" = "Vagrant {version}" ] || {{ echo "The Vagrant built answers \"$v\", not Vagrant {version}." >&2; exit 1; }}; echo "$v installed in {dir}.""#,
+        ),
+        NEED_CURL = NEED_CURL,
+        version = VAGRANT_SOURCE_VERSION,
+        sha = VAGRANT_SOURCE_SHA256,
+        dir = VAGRANT_SOURCE_DIR,
+        command = VAGRANT_SOURCE_COMMAND,
+        wrote = vagrant_source_wrote(VAGRANT_SOURCE_COMMAND),
+        write = write_vagrant_source_command(&format!("{VAGRANT_SOURCE_COMMAND}.new")),
+    ))
+}
+
+/// The removal of a Vagrant built from source ([`vagrant_source_script`]): its folder, and its
+/// command when that is still the one the install wrote (by its line that runs Vagrant; one
+/// someone put there since stays). The distribution's packages the install brought (Ruby, the compiler,
+/// `libarchive-tools`) stay: other tools share them.
+#[must_use]
+pub fn vagrant_source_removal() -> RootScript {
+    let (dir, command) = (VAGRANT_SOURCE_DIR, VAGRANT_SOURCE_COMMAND);
+    let wrote = vagrant_source_wrote(command);
+    RootScript::new(format!("if [ -e {command} ] && {wrote}; then rm -f {command}; fi; rm -rf {dir} {dir}.new"))
 }
 
 /// HashiCorp's apt repo, then the Vagrant VMware Utility, whose package generates its

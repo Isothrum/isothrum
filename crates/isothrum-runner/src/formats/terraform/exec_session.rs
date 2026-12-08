@@ -11,10 +11,15 @@ use crate::process::Captured;
 /// The output naming each service machine's container: `{ app = "web" }`.
 const CONTAINERS_OUTPUT: &str = "containers";
 
-/// The machine and container `machine` names: `app` or `app/sidecar`.
-pub(super) fn split(machine: &str) -> (&str, Option<&str>) {
+/// The machine and container `machine` names: `app` or `app/sidecar`. A service whose own name
+/// holds a `/` (a key, `app["team/a"]`) is that service, whole (`is_service`); a container is
+/// split off only outside a key.
+pub(super) fn split(machine: &str, is_service: impl Fn(&str) -> bool) -> (&str, Option<&str>) {
+    if is_service(machine) {
+        return (machine, None);
+    }
     match machine.rsplit_once('/') {
-        Some((service, container)) if !service.is_empty() && !container.is_empty() => (service, Some(container)),
+        Some((service, container)) if !service.is_empty() && !container.is_empty() && !container.contains(['[', ']', '"']) => (service, Some(container)),
         _ => (machine, None),
     }
 }

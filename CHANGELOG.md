@@ -16,16 +16,46 @@ Terraform), usable on any project of those formats.
   outside Isothrum names it. A setup installs it on macOS (AWS's own signed package, linked
   onto `PATH`) and on Windows (winget's `Amazon.SessionManagerPlugin`); on Linux AWS ships it
   outside any repository, so it is its user's, from AWS's page.
+- **Breaking: `setup::ManualReason` has a new case, `NoBuild`** (`noBuild` on the wire): a tool a
+  setup leaves to its user because its vendor ships no build for this OS and CPU that a setup
+  installs (`Dependency::no_build` says why), not because of the distribution. A match on
+  `ManualReason` outside Isothrum names it. `setup::left_alone` says it as `LeftAlone::NoBuild`,
+  and a hypervisor passed over for it is `PassedOver::NoBuild`.
+- **Breaking: `Dependency` is `#[non_exhaustive]`**, as `Packages` and `Host` are since 5.0.0: a
+  tool added later is then a minor release. Outside Isothrum a match on it keeps a `_` arm;
+  `Dependency::name` (below) says any tool.
 
 ### Added
 
+- **A setup installs Vagrant on Linux arm64, built from HashiCorp's source.** HashiCorp ships
+  no Linux arm64 build, and the distributions' own Vagrant is older than the 2.4.0 a run needs
+  (Debian 13's 2.3.7 adds a box's `x86_64` build on an arm64 computer), so a setup left Vagrant
+  to its user there. Through apt it now installs the distribution's Ruby (3.0 to 3.4, which
+  Vagrant's gemspec takes; another stops the install saying so), what Vagrant's gems compile
+  with, and the programs Vagrant runs outside HashiCorp's installer (`bsdtar`, `curl`, `ssh`);
+  downloads Vagrant 2.4.9's source archive from GitHub, trusted only once it hashes to the
+  SHA-256 pinned here (HashiCorp publishes no signed source checksum); builds its gem and
+  installs it with its dependencies from rubygems.org into `/usr/local/vagrant`, run by
+  `/usr/local/bin/vagrant` (`linux::scripts::vagrant_source_script`). A `/usr/local/bin/vagrant`
+  of someone else's stops it, untouched. Its step says so (`Note::VagrantFromSource`); it took
+  65 s on Debian 13, 94 s on Ubuntu 24.04 and 115 s on Ubuntu 22.04 (arm64 containers). Its
+  record is the tool itself (`Item::Tool`), and its removal deletes that folder and that command
+  only (`linux::scripts::vagrant_source_removal`); the packages it brought stay, as other tools
+  share them. A dnf distribution on arm64 is refused (`Refusal::AptOnly`): its user installs
+  Vagrant. `Dependency::Vagrant` has no `no_build` any more.
+- **A Vagrant VM on ESXi opens in the Host Client's web console.** Its own app is "VMware
+  ESXi", opened in the browser at `https://<host>/ui/#/console/<id>`, the host the run names
+  (`ESXI_HOSTNAME`) and the id Vagrant records; the Host Client asks for the sign-in first.
+  ESXi gives no screen the runner reaches itself, so its status still says `none`.
 - **A Terraform module's ECS services are machines.** Each managed `aws_ecs_service` is a
   machine named after its resource, its running task reached through ECS Exec: `exec` and
   `console` run `aws ecs execute-command` there instead of `ssh`. The container is the one
   `<machine>/<container>` names, else the module's `containers` output's, else the one named
   like the service. ECS Exec gives no exit status back and ends a session when its input ends:
   a command is handed over encoded, prints its status last, and its call's input is held open
-  until it ends ([the module contract](docs/reference/terraform.md)).
+  until it ends ([the module contract](docs/reference/terraform.md)). A service that keeps no
+  task running (`desired_count = 0`) is a stopped machine; a service named by a key that holds
+  a `/` (`app["team/a"]`) is reached whole, its container split off only after the key.
 - **A Terraform module's Container Apps and Cloud Run services are machines.** Each managed
   `azurerm_container_app` is a machine named after its resource, its replica reached through
   `az containerapp exec` (the Azure CLI's own, nothing more to install): `exec` types the command
@@ -39,6 +69,8 @@ Terraform), usable on any project of those formats.
 - **`ProcessSpec::terminal_input`**: a tool's input a terminal of its own (a raw pseudo-terminal,
   on Unix only), the given text typed into it and the terminal kept open until it exits, for a
   tool that reads its input from a terminal only.
+- **`Dependency::name`**: a tool as a person reads it in a sentence ("the AWS CLI", "WSL 2"),
+  the names the CLI's messages use.
 - **`Target::CloudContainers { cloud }`**: a cloud's container service (ECS, Container Apps,
   Cloud Run). It needs the cloud's CLI, and on AWS its Session Manager plugin; a run that fails for want of the plugin names its requirement
   (`Requirement::for_program("session-manager-plugin")`).
@@ -52,7 +84,50 @@ Terraform), usable on any project of those formats.
   found stopped. `up` and `update` of a Terraform module with Proxmox VE VMs plan first (its lines
   unsaid), read each new VM's memory and node from the module's files, and ask its node
   (`nodes/<node>/status`) with the run's credentials; a VM needs its guest's memory and 10% more
-  (QEMU's share). A run the server can't be asked for, or that doesn't answer, goes on.
+  (QEMU's share). A variable's value is the one Terraform takes: the module folder's
+  `terraform.tfvars`, `*.auto.tfvars` and their `.json` over the run's `TF_VAR_<name>`, over its
+  default. The server is the run's `PROXMOX_VE_ENDPOINT` or `PM_API_URL`, else the module's
+  `proxmox_endpoint` output. A run the server can't be asked for, that doesn't answer, whose
+  credentials may not read a node's status (no Sys.Audit), or whose `TF_CLI_ARGS` may give the
+  variables goes on; only a sign-in the server refuses is `server_auth_failed`.
+- **`Run::console_command_with`, `Client::console_command_with`**: a shell into a run's machine
+  whose tool is given values and secrets beside the ones the run keeps, as a status read or a
+  graphical console takes them (`ConsoleCommand`'s `options` on the wire, none by default; the
+  service's `Engine::console_command_with`, by default the console without them). The client's
+  takes the machine and account as a `ShellInto`.
+
+### Fixed
+
+- **A shell into a Vagrant VM on ESXi gets the host's password.** `console_command` gave the
+  run's tool no secret, so the shell's `vagrant ssh` stopped at the plugin's "Unable to read
+  environment variable: ESXI_PASSWORD": `ESXI_PASSWORD` is never stored with the run. The
+  password given to `console_command_with` is now in the shell's variables (as every other run's
+  value is), for the shell's own process only.
+
+- **A setup no longer plans a Vagrant plugin before a Vagrant it leaves to its user.** On Linux
+  arm64 a setup left Vagrant to its user (HashiCorp ships no build there), then installed the
+  hypervisor's plugin next (`vagrant plugin install vagrant-libvirt`), which failed with no
+  Vagrant to run it. A plugin is planned only once Vagrant is there or installs in the same plan
+  (on a Linux without apt or dnf, or a dnf one on arm64: below); the plan of the check after the
+  user's own Vagrant installs it.
+
+- **The hypervisor self-test's libvirt VM boots on an arm64 Linux computer.** vagrant-libvirt's
+  defaults are an x86 PC's, which libvirt refuses there ("ACPI requires UEFI on this
+  architecture", then "ps2 is not supported by this QEMU binary"). The test's Vagrantfile gives
+  a VM on `aarch64` UEFI firmware as flash (`/usr/share/AAVMF/AAVMF_CODE.fd`, Debian's and
+  Ubuntu's `qemu-efi-aarch64`) with the variables libvirt makes from its template, no PS/2 mouse,
+  and KVM's CPU (`host-passthrough`: libvirt has no `host-model` for an aarch64 KVM domain);
+  `examples/vagrant-one-vm` does the same. Seen on Debian 13 arm64 with vagrant-libvirt 0.12.2,
+  where the test's VM then booted (under emulation: that computer has no KVM, so the CPU mode is
+  unchecked there).
+
+- **A started engine's wait ends after its three minutes, however long each ask takes.**
+  `start_engine` asked a started engine 90 times, 2 s apart, without counting the time each
+  ask's Docker CLI calls took: on Windows on Arm, Docker Desktop's engine never came up, each
+  ask's calls ran out of their probe's time (about 50 s an ask), and the wait said to be three
+  minutes lasted 76. The wait now ends at `docker::START_WAIT` (180 s) after the start steps,
+  an ask still running then cut short, and `StartFailed::NoAnswer`'s `waited` is the time
+  waited. `docker::START_TRIES` is deprecated: the wait may ask fewer times.
 
 ## [5.0.0] — 2026-12-05
 

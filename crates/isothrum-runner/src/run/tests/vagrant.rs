@@ -182,3 +182,22 @@ async fn an_esxi_status_gets_the_secrets_given_and_a_refused_sign_in_is_server_a
         }
     );
 }
+
+/// Regression: a shell into an ESXi run's VM read no secret given, so `vagrant ssh` stopped
+/// at the plugin's "Unable to read environment variable: `ESXI_PASSWORD`".
+#[tokio::test]
+async fn an_esxi_shell_gets_the_secrets_given() {
+    let fake = Arc::new(FakeProcesses::model(esxi));
+    let (_root, project, runner) = a_vagrant_stack_on(&fake);
+    let run = runner.open(&project, None).expect("opened");
+    let mut secrets = crate::Secrets::new();
+    secrets.insert("ESXI_PASSWORD", crate::SecretValue::new("right"));
+    let given = RunOptions::new().with_provider(crate::Provider::VmwareEsxi).with_secrets(secrets);
+
+    let shell = run.console_command_with("web", None, &given).await.expect("a shell");
+    assert_eq!(shell.program, "vagrant");
+    let password = shell.env.iter().find(|(k, _)| k == "ESXI_PASSWORD").map(|(_, v)| v.as_str());
+    assert_eq!(password, Some("right"), "{:?}", shell.env.iter().map(|(k, _)| k).collect::<Vec<_>>());
+    let bare = run.console_command("web", None).await.expect("a shell");
+    assert!(bare.env.iter().all(|(k, _)| k != "ESXI_PASSWORD"), "none given, none passed");
+}

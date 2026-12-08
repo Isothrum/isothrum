@@ -334,8 +334,8 @@ impl FormatDriver for Terraform {
         self.up(cx).await
     }
 
-    /// The VMs the module's files declare, made or not: those of the state a plan keeps, and
-    /// those it would make.
+    /// The machines (VMs and container services) the module's files declare, made or not: those
+    /// of the state a plan keeps, and those it would make.
     async fn machines(&self, cx: &ToolCx<'_>) -> Result<Vec<String>> {
         let module = Module::of(cx);
         let state = module.init().await?;
