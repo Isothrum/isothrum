@@ -5,16 +5,17 @@ What Isothrum promises between releases, and how each promise is versioned.
 ## Versioning
 
 All published crates share one version (`[workspace.package].version`) and follow
-[Semantic Versioning](https://semver.org/). A release that breaks anything listed under
-[What is stable](#what-is-stable) is a new major version; one that only adds is a minor; one that
-only fixes is a patch. Every change is recorded in [CHANGELOG.md](../CHANGELOG.md), breaking ones
+[Semantic Versioning](https://semver.org/) for what is listed under
+[What is stable](#what-is-stable): a release that breaks any of it is a new major version; one
+that only adds is a minor; one that only fixes is a patch. The crates' Rust API is not listed: a
+change to it alone never makes a major. Every change is recorded in [CHANGELOG.md](../CHANGELOG.md), breaking ones
 marked **Breaking**.
 
 ## What is stable
 
 | Surface | Stable within a major | How it is versioned and checked |
 |---|---|---|
-| **Rust API** of `isothrum-runner` and `isothrum-machine` | Public items, their signatures and behaviour, every feature included (`fake` too). Not stable: `#[doc(hidden)]` items and the `fuzzing` feature. | The crate version. CI runs `cargo semver-checks` against the last release on crates.io. `#[non_exhaustive]` types may gain variants and fields in a minor release. |
+| **Rust API** of the crates (`isothrum-runner`, `isothrum-machine`, `isothrum-client`, `isothrum-service`) | Not stable: public items, their signatures and behaviour may change in any release, a patch included. They are published so Isothrum's own programs can build on them. | Pin the exact version (`=X.Y.Z`) and read the CHANGELOG before upgrading: a change to the Rust API is marked **Rust API** there. |
 | **CLI**: commands, flags, exit codes | Names, meanings and exit codes ([Exit codes](reference/exit-codes.md)). | The crate version. New commands and flags may come in a minor release. |
 | **CLI output for machines**: everything `--json` prints ([`json-output.schema.json`](reference/json-output.schema.json), [The `--json` output](reference/events.md)) | What each command prints, field names and meanings, and the codes. The schema is written from the code, and a test fails when they differ. | Events: as the event schema below. The other documents (`status`, `console`, `screen`, `key`): additions in minor releases; removals and renames in a major. |
 | **CLI output for people** (text without `--json`) | Not stable. | Don't parse it. |

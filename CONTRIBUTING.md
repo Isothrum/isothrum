@@ -25,7 +25,7 @@ project is. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.m
    patch has no place there, and `cargo xtask check` refuses one.
 
 The tools the checks use beyond cargo: `cargo install --locked cargo-nextest cargo-machete
-cargo-deny cargo-semver-checks typos-cli`, Node (the ratchet runs jscpd through `npx`), the
+cargo-deny typos-cli`, Node (the ratchet runs jscpd through `npx`), the
 minimum toolchain (`rustup toolchain install 1.90 --profile minimal`), and for the Windows clippy
 `rustup target add x86_64-pc-windows-gnu` with a MinGW-w64 C compiler on `PATH`
 (`x86_64-w64-mingw32-gcc`, or llvm-mingw's `x86_64-w64-mingw32-clang`).
@@ -82,7 +82,6 @@ that didn't run never passes for one that did. The steps, in order:
 | `msrv` | `cargo +1.90 check --workspace --all-targets` |
 | `windows-gnu` | `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` |
 | `coverage` | the tests' line coverage under cargo-llvm-cov, at least `COVERAGE_FLOOR` in `xtask/src/check.rs` (about a point under dev's, raised as it rises) |
-| `semver` | `cargo semver-checks` against each crate's latest release on crates.io |
 | `hooks` | shellcheck over the git hooks, then their own test (needs gitleaks) |
 | `windows-binary` | Windows only: the release executable needs no Visual C++ runtime |
 

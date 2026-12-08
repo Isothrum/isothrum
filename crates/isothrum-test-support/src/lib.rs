@@ -180,6 +180,12 @@ pub fn write_executable(path: &Path, contents: &str) -> std::io::Result<()> {
     }
 }
 
+/// How many partial copies [`installed_executable`] wrote in this process: each its own name. Not
+/// the time: macOS's clock moves by microseconds, and two tests of one process starting together
+/// took the same name, one removing the copy the other was about to link.
+#[cfg(unix)]
+static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The executable `name` holding `contents`, written once in a folder of `root` named for its
 /// contents and found there by every later test and test run: give it `env!("CARGO_TARGET_TMPDIR")`.
 /// An operating system that checks a new executable on its first run (macOS's `XProtect`) checks
@@ -205,10 +211,9 @@ pub fn installed_executable(root: &Path, name: &str, contents: &str) -> std::io:
         return Ok(path);
     }
     std::fs::create_dir_all(&dir)?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let partial = dir.join(format!(".{name}.{}.{nanos}", std::process::id()));
+    // Its own partial copy: this process's id and a count of its copies ([`COPIES`]).
+    let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let partial = dir.join(format!(".{name}.{}.{copy}", std::process::id()));
     write_executable(&partial, contents)?;
     // A link, unlike a rename, never replaces a file: the copy of a test that came second goes.
     let linked = std::fs::hard_link(&partial, &path);
