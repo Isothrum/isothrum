@@ -75,12 +75,13 @@ pub fn packages(dep: Dependency, packages: LinuxPackages) -> Vec<String> {
 }
 
 /// What `dep`'s install on `host` may add: its packages ([`packages`]) on a Linux distribution
-/// with apt or dnf, else the tool itself ([`Item::Tool`]).
+/// with apt or dnf, else the tool itself ([`Item::Tool`]), as where its Linux install is a folder
+/// of its own (the AWS CLI's, a Vagrant built from source on arm64).
 #[must_use]
 pub fn items(dep: Dependency, host: &Host) -> Vec<Item> {
     let linux = host.packages.and_then(crate::host::Packages::linux).filter(|_| host.os == HostOs::Linux);
     match linux {
-        Some(manager) if dep != Dependency::Awscli => packages(dep, manager).into_iter().map(Item::Package).collect(),
+        Some(manager) if !super::linux::own_folder(dep, host.arch) => packages(dep, manager).into_iter().map(Item::Package).collect(),
         _ => vec![Item::Tool(dep)],
     }
 }
