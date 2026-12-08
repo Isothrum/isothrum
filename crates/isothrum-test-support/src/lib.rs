@@ -194,6 +194,10 @@ pub fn write_executable(path: &Path, contents: &str) -> std::io::Result<()> {
 /// When it can't be written.
 #[cfg(unix)]
 pub fn installed_executable(root: &Path, name: &str, contents: &str) -> std::io::Result<std::path::PathBuf> {
+    // Each copy is named for its process and its count there: the clock told the copies of
+    // threads starting together apart no better than its step (a microsecond on macOS), and two
+    // threads with one name removed each other's copy.
+    static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // FNV-1a: a hash that is the same in every build, unlike the standard library's.
     let hash = contents
         .bytes()
@@ -205,10 +209,8 @@ pub fn installed_executable(root: &Path, name: &str, contents: &str) -> std::io:
         return Ok(path);
     }
     std::fs::create_dir_all(&dir)?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let partial = dir.join(format!(".{name}.{}.{nanos}", std::process::id()));
+    let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let partial = dir.join(format!(".{name}.{}.{copy}", std::process::id()));
     write_executable(&partial, contents)?;
     // A link, unlike a rename, never replaces a file: the copy of a test that came second goes.
     let linked = std::fs::hard_link(&partial, &path);
