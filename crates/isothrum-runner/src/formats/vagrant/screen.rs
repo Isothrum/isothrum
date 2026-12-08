@@ -11,7 +11,7 @@
 //! | VMware Desktop | none | Fusion, Workstation, on the VM's `.vmx` |
 //! | Parallels | none | Parallels Desktop, on the bundle `prlctl` names |
 //! | UTM | none | UTM's `utm://` link, by the name `utmctl` gives |
-//! | ESXi | none | none (the run doesn't say which host) |
+//! | ESXi | none | its Host Client's web console, on the host the run names (`ESXI_HOSTNAME`) |
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,7 +22,7 @@ use crate::Result;
 use crate::cli::virsh::Display;
 use crate::cli::{prlctl, utmctl, vboxmanage, virsh};
 use crate::formats::{Seen, SeenMachine, ToolCx};
-use crate::graphical::native::{argument, needs_program, no_app, program};
+use crate::graphical::native::{argument, host_name, needs_program, no_app, program};
 use crate::graphical::{Console, ConsoleOffer, ConsoleProtocol, Endpoint, NativeApp, NativeConsole, NativeNeed, NativeOpen, no_console, on_loopback, why_not};
 use crate::host_env::LIBVIRT_DEFAULT_URI;
 use crate::project::platform::{HostOs, Provider};
@@ -47,6 +47,9 @@ const WORKSTATION_WINDOWS: [&str; 2] = [
 const FUSION: &str = "/Applications/VMware Fusion.app";
 const PARALLELS: &str = "/Applications/Parallels Desktop.app";
 const UTM: &str = "/Applications/UTM.app";
+
+/// The run variable vagrant-vmware-esxi reads its host from.
+const ESXI_HOST_VAR: &str = "ESXI_HOSTNAME";
 
 /// The provider Vagrant names `id`.
 fn provider_of(id: &str) -> Option<Provider> {
@@ -236,7 +239,8 @@ fn app_of(provider: Provider, host: HostOs) -> Option<NativeApp> {
         },
         Provider::Parallels => ("Parallels Desktop", vec![mac(PARALLELS)]),
         Provider::Utm => ("UTM", vec![mac(UTM)]),
-        Provider::Qemu | Provider::VmwareEsxi => return None,
+        Provider::VmwareEsxi => ("VMware ESXi", vec![NativeNeed::Browser]),
+        Provider::Qemu => return None,
     };
     Some(NativeApp::new(name, needs))
 }
@@ -298,9 +302,35 @@ pub(super) async fn native(cx: &ToolCx<'_>, machine: &str) -> Result<NativeConso
                 args: vec![format!("utm://start?name={}", crate::encoding::percent_encoded(argument(machine, &name)?))],
             }]
         }
-        Provider::Qemu | Provider::VmwareEsxi => return Err(no_app(machine)),
+        Provider::VmwareEsxi => vec![NativeOpen::Url {
+            url: esxi_console(cx, machine, id)?,
+        }],
+        Provider::Qemu => return Err(no_app(machine)),
     };
     Ok(NativeConsole::new(machine, &app, ways))
+}
+
+/// The ESXi Host Client's web console of `machine`'s VM `id`, on the host the run names: it asks
+/// for the sign-in first, then shows the VM's screen.
+fn esxi_console(cx: &ToolCx<'_>, machine: &str, id: &str) -> Result<String> {
+    let host = cx
+        .var(ESXI_HOST_VAR)
+        .ok_or_else(|| no_console(machine, format!("the run names no ESXi host (`{ESXI_HOST_VAR}`)")))?;
+    if !host_name(&host) {
+        return Err(no_console(
+            machine,
+            format!("its ESXi host `{}` isn't a host name or IPv4 address", host.escape_debug()),
+        ));
+    }
+    if !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(no_console(machine, format!("its ESXi VM id `{}` isn't one", id.escape_debug())));
+    }
+    Ok(esxi_console_url(&host, id))
+}
+
+/// The Host Client at `host` on VM `id`'s console.
+fn esxi_console_url(host: &str, id: &str) -> String {
+    format!("https://{host}/ui/#/console/{id}")
 }
 
 #[cfg(test)]
@@ -314,8 +344,13 @@ mod tests {
         assert_eq!(name(Provider::VmwareDesktop, HostOs::Macos).as_deref(), Some("VMware Fusion"));
         assert_eq!(name(Provider::VmwareDesktop, HostOs::Windows).as_deref(), Some("VMware Workstation"));
         assert_eq!(name(Provider::Qemu, HostOs::Linux), None);
-        assert_eq!(name(Provider::VmwareEsxi, HostOs::Windows), None);
+        assert_eq!(name(Provider::VmwareEsxi, HostOs::Windows).as_deref(), Some("VMware ESXi"));
         assert_eq!(provider_of("vmware_desktop"), Some(Provider::VmwareDesktop));
         assert_eq!(provider_of("docker"), None);
+    }
+
+    #[test]
+    fn an_esxi_vm_opens_in_the_host_clients_web_console() {
+        assert_eq!(esxi_console_url("172.16.1.20", "3"), "https://172.16.1.20/ui/#/console/3");
     }
 }

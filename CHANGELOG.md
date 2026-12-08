@@ -43,6 +43,10 @@ Terraform), usable on any project of those formats.
   only (`linux::scripts::vagrant_source_removal`); the packages it brought stay, as other tools
   share them. A dnf distribution on arm64 is refused (`Refusal::AptOnly`): its user installs
   Vagrant. `Dependency::Vagrant` has no `no_build` any more.
+- **A Vagrant VM on ESXi opens in the Host Client's web console.** Its own app is "VMware
+  ESXi", opened in the browser at `https://<host>/ui/#/console/<id>`, the host the run names
+  (`ESXI_HOSTNAME`) and the id Vagrant records; the Host Client asks for the sign-in first.
+  ESXi gives no screen the runner reaches itself, so its status still says `none`.
 - **A Terraform module's ECS services are machines.** Each managed `aws_ecs_service` is a
   machine named after its resource, its running task reached through ECS Exec: `exec` and
   `console` run `aws ecs execute-command` there instead of `ssh`. The container is the one
