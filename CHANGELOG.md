@@ -27,6 +27,10 @@ Terraform), usable on any project of those formats.
 
 ### Added
 
+- **A Vagrant VM on ESXi opens in the Host Client's web console.** Its own app is "VMware
+  ESXi", opened in the browser at `https://<host>/ui/#/console/<id>`, the host the run names
+  (`ESXI_HOSTNAME`) and the id Vagrant records; the Host Client asks for the sign-in first.
+  ESXi gives no screen the runner reaches itself, so its status still says `none`.
 - **A Terraform module's ECS services are machines.** Each managed `aws_ecs_service` is a
   machine named after its resource, its running task reached through ECS Exec: `exec` and
   `console` run `aws ecs execute-command` there instead of `ssh`. The container is the one
