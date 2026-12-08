@@ -100,7 +100,8 @@ Terraform), usable on any project of those formats.
 - **Opening a VM in its hypervisor's own app no longer waits minutes on ESXi.** `screen --app`
   (`native_console`) read the run again before answering, in line behind the status reads an app
   polls, a minute or more each on ESXi. A machine the run read running in the last five minutes
-  now opens without another read.
+  now opens without another read. So does its screen (`screen`, `graphical_console`): a screen on
+  the loopback is still checked to answer, and a server's VM is asked of the server.
 - **A shell into a Vagrant VM on ESXi gets the host's password.** `console_command` gave the
   run's tool no secret, so the shell's `vagrant ssh` stopped at the plugin's "Unable to read
   environment variable: ESXI_PASSWORD": `ESXI_PASSWORD` is never stored with the run. The

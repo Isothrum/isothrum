@@ -251,3 +251,17 @@ async fn a_machine_read_running_moments_ago_opens_in_its_app_without_another_rea
     let never_up = run.native_console("toolbox", &opts).await.expect_err("toolbox isn't up");
     assert_eq!(model(&stack).reads, before + 1, "a machine not read running is read: {never_up}");
 }
+
+/// A machine's screen, asked moments after a read that found it running, isn't read again
+/// either (an ESXi VM's screen window waited minutes behind the app's polling).
+#[tokio::test(start_paused = true)]
+async fn a_machine_read_running_moments_ago_reaches_its_screen_without_another_read() {
+    let (stack, _fake, _root, project, runner) = stack();
+    let opts = virtualbox();
+    let run = runner.open(&project, None).expect("opened");
+    assert!(up_and_read(&run, &opts).await.live);
+    let before = model(&stack).reads;
+    let reached = run.graphical_console("web", &opts).await;
+    assert!(reached.as_ref().err().is_none_or(|e| e.code() != ErrorCode::MachineUnknown), "{reached:?}");
+    assert_eq!(model(&stack).reads, before, "Vagrant isn't asked again");
+}
