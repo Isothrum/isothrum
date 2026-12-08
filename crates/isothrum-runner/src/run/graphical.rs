@@ -16,6 +16,11 @@ use crate::status::MachineState;
 /// answer.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
+/// How old the run's last read may be for opening a machine in its hypervisor's own app on it:
+/// an app polls the status it shows the button from, and a fresh read waits its turn behind
+/// those, a minute or more each on ESXi.
+const RECENT_READ: Duration = Duration::from_secs(300);
+
 impl Running<'_> {
     /// What a status says of each machine `seen` has, in its order: a console its driver can't
     /// say anything of is none, traced.
@@ -57,7 +62,7 @@ impl Running<'_> {
     pub async fn graphical_console(&self, machine: &str, opts: &RunOptions) -> Result<Console> {
         let mut console = self
             .query(opts, async |cx: &ToolCx<'_>| {
-                self.running_now(cx, machine).await?;
+                self.running_now(cx, machine, None).await?;
                 self.driver.reach_graphical(cx, machine).await
             })
             .await?;
@@ -86,7 +91,10 @@ impl Running<'_> {
     /// ([`crate::Status::native`] names the app): a program and its arguments, a macOS app and
     /// what it opens, or an `https` URL, best first, each argument checked; the embedder runs the
     /// first this computer has, never through a shell. Reads as [`Running::graphical_console`]
-    /// does, and runs nothing but a read (Parallels' `prlctl`, UTM's `utmctl`, libvirt's `virsh`).
+    /// does, but takes a machine the run read running in the last few minutes as running without
+    /// reading it again (what opens it is the same either way, and the app it opens says when it
+    /// stopped since), and runs nothing but a read (Parallels' `prlctl`, UTM's `utmctl`,
+    /// libvirt's `virsh`).
     ///
     /// # Errors
     ///
@@ -95,7 +103,7 @@ impl Running<'_> {
     /// the app as it is.
     pub async fn native_console(&self, machine: &str, opts: &RunOptions) -> Result<NativeConsole> {
         self.query(opts, async |cx: &ToolCx<'_>| {
-            self.running_now(cx, machine).await?;
+            self.running_now(cx, machine, Some(RECENT_READ)).await?;
             self.driver.native_console(cx, machine).await
         })
         .await
@@ -111,10 +119,16 @@ impl Running<'_> {
     /// holds the run its tool isn't asked (it would contend with it), and the hypervisor answers
     /// for itself. A machine another process's lock hides (a status read of its, or its own
     /// operation) stands as the run last read it: one that ran is asked of its hypervisor all the
-    /// same, which shows it whatever is acting on it.
-    async fn running_now(&self, cx: &ToolCx<'_>, machine: &str) -> Result<()> {
+    /// same, which shows it whatever is acting on it. With `recent`, a machine the run read
+    /// running no longer ago than that isn't read again.
+    async fn running_now(&self, cx: &ToolCx<'_>, machine: &str, recent: Option<Duration>) -> Result<()> {
         let recorded = self.runner.store.record(&self.name)?.map_or(crate::state::RunState::Absent, |r| r.state);
         if self.held(recorded)? {
+            return Ok(());
+        }
+        if let Some(within) = recent
+            && self.read_within(machine, within)?.is_some_and(|s| s.runs())
+        {
             return Ok(());
         }
         let seen = {
@@ -138,6 +152,24 @@ impl Running<'_> {
             s if s.runs() => Ok(()),
             s => Err(no_console(machine, format!("it isn't running ({s})"))),
         }
+    }
+
+    /// `machine`'s state as the run last read it, if it read it no longer ago than `within`.
+    fn read_within(&self, machine: &str, within: Duration) -> Result<Option<MachineState>> {
+        let Some(row) = self.runner.store.db().read(|tx| tx.run(&self.name))? else {
+            return Ok(None);
+        };
+        let now = crate::clock::unix_seconds(std::time::SystemTime::now());
+        let recent = row
+            .observed_at
+            .as_deref()
+            .and_then(crate::clock::rfc3339_seconds)
+            .is_some_and(|at| now.saturating_sub(at) <= within.as_secs());
+        Ok(row
+            .observed
+            .filter(|_| recent)
+            .and_then(|last| last.machines.into_iter().find(|m| m.name == machine))
+            .map(|m| m.state))
     }
 
     /// `machine`'s state as the run last read it, if it read it.
