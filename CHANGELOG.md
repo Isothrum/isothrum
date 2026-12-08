@@ -27,6 +27,22 @@ Terraform), usable on any project of those formats.
 
 ### Added
 
+- **A setup installs Vagrant on Linux arm64, built from HashiCorp's source.** HashiCorp ships
+  no Linux arm64 build, and the distributions' own Vagrant is older than the 2.4.0 a run needs
+  (Debian 13's 2.3.7 adds a box's `x86_64` build on an arm64 computer), so a setup left Vagrant
+  to its user there. Through apt it now installs the distribution's Ruby (3.0 to 3.4, which
+  Vagrant's gemspec takes; another stops the install saying so), what Vagrant's gems compile
+  with, and the programs Vagrant runs outside HashiCorp's installer (`bsdtar`, `curl`, `ssh`);
+  downloads Vagrant 2.4.9's source archive from GitHub, trusted only once it hashes to the
+  SHA-256 pinned here (HashiCorp publishes no signed source checksum); builds its gem and
+  installs it with its dependencies from rubygems.org into `/usr/local/vagrant`, run by
+  `/usr/local/bin/vagrant` (`linux::scripts::vagrant_source_script`). A `/usr/local/bin/vagrant`
+  of someone else's stops it, untouched. Its step says so (`Note::VagrantFromSource`); it took
+  65 s on Debian 13, 94 s on Ubuntu 24.04 and 115 s on Ubuntu 22.04 (arm64 containers). Its
+  record is the tool itself (`Item::Tool`), and its removal deletes that folder and that command
+  only (`linux::scripts::vagrant_source_removal`); the packages it brought stay, as other tools
+  share them. A dnf distribution on arm64 is refused (`Refusal::AptOnly`): its user installs
+  Vagrant. `Dependency::Vagrant` has no `no_build` any more.
 - **A Vagrant VM on ESXi opens in the Host Client's web console.** Its own app is "VMware
   ESXi", opened in the browser at `https://<host>/ui/#/console/<id>`, the host the run names
   (`ESXI_HOSTNAME`) and the id Vagrant records; the Host Client asks for the sign-in first.
@@ -75,13 +91,22 @@ Terraform), usable on any project of those formats.
   password given to `console_command_with` is now in the shell's variables (as every other run's
   value is), for the shell's own process only.
 
-- **A setup on Linux arm64 no longer plans a Vagrant plugin it can't install.** HashiCorp ships
-  no Linux arm64 build of Vagrant, so a setup leaves Vagrant to its user there; its plan still
-  installed the hypervisor's plugin next (`vagrant plugin install vagrant-libvirt`), which failed
-  with no Vagrant to run it, and said the distribution was why Vagrant was left. A plugin is
-  planned only once Vagrant is there or installs in the same plan (also on a Linux without apt or
-  dnf); the plan of the check after the user's own Vagrant installs it. Vagrant's manual step
-  says `NoBuild` there, not `Distribution`.
+- **A setup no longer plans a Vagrant plugin before a Vagrant it leaves to its user.** On Linux
+  arm64 a setup left Vagrant to its user (HashiCorp ships no build there), then installed the
+  hypervisor's plugin next (`vagrant plugin install vagrant-libvirt`), which failed with no
+  Vagrant to run it. A plugin is planned only once Vagrant is there or installs in the same plan
+  (on a Linux without apt or dnf, or a dnf one on arm64: below); the plan of the check after the
+  user's own Vagrant installs it.
+
+- **The hypervisor self-test's libvirt VM boots on an arm64 Linux computer.** vagrant-libvirt's
+  defaults are an x86 PC's, which libvirt refuses there ("ACPI requires UEFI on this
+  architecture", then "ps2 is not supported by this QEMU binary"). The test's Vagrantfile gives
+  a VM on `aarch64` UEFI firmware as flash (`/usr/share/AAVMF/AAVMF_CODE.fd`, Debian's and
+  Ubuntu's `qemu-efi-aarch64`) with the variables libvirt makes from its template, no PS/2 mouse,
+  and KVM's CPU (`host-passthrough`: libvirt has no `host-model` for an aarch64 KVM domain);
+  `examples/vagrant-one-vm` does the same. Seen on Debian 13 arm64 with vagrant-libvirt 0.12.2,
+  where the test's VM then booted (under emulation: that computer has no KVM, so the CPU mode is
+  unchecked there).
 
 - **A started engine's wait ends after its three minutes, however long each ask takes.**
   `start_engine` asked a started engine 90 times, 2 s apart, without counting the time each

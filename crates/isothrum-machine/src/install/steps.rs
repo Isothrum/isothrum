@@ -104,6 +104,14 @@ pub enum Note {
         /// Its version.
         version: &'static str,
     },
+    /// Vagrant built from HashiCorp's source at this release, with the distribution's Ruby, as
+    /// root (the OS asks for the user's password): HashiCorp ships no build for this computer
+    /// (Linux arm64). It downloads and compiles for a minute or two
+    /// ([`super::linux::scripts::vagrant_source_script`]).
+    VagrantFromSource {
+        /// The release.
+        version: &'static str,
+    },
     /// The tool removed by its vendor's own uninstaller or by a script, macOS asking for the
     /// user's password when the step is an administrator's.
     Removing(super::Dependency),

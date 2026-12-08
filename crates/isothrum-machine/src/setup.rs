@@ -165,8 +165,9 @@ pub enum ManualReason {
     Vendor,
     /// A setup doesn't install on this Linux distribution yet (it installs through apt or dnf).
     Distribution,
-    /// Its vendor ships no build for this OS and CPU that a setup installs (Vagrant on Linux
-    /// arm64): [`Dependency::no_build`] says why. Its user gets one themselves, where they can.
+    /// Its vendor ships no build for this OS and CPU that a setup installs (the Google Cloud CLI
+    /// on Windows on Arm): [`Dependency::no_build`] says why. Its user gets one themselves, where
+    /// they can.
     NoBuild,
 }
 

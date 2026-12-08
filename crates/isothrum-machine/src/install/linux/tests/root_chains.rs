@@ -10,7 +10,8 @@
 
 use crate::install::linux::scripts::{
     awscli_script, azurecli_script, docker_dnf_script, docker_script, gcloud_script, libvirt_dnf_script, libvirt_script, qemu_dnf_script, qemu_script,
-    terraform_dnf_script, terraform_script, vagrant_dnf_script, vagrant_script, virtualbox_dnf_script, virtualbox_script, vmware_utility_script,
+    terraform_dnf_script, terraform_script, vagrant_dnf_script, vagrant_script, vagrant_source_removal, vagrant_source_script, virtualbox_dnf_script,
+    virtualbox_script, vmware_utility_script,
 };
 
 /// What the lexer is inside: a command substitution `$(…)` (with the `case` blocks open in it,
@@ -95,6 +96,7 @@ fn install_scripts() -> Vec<(String, String)> {
     let mut out: Vec<(&str, String)> = vec![
         ("terraform", terraform_script().into_string()),
         ("vagrant", vagrant_script().into_string()),
+        ("vagrant_source", vagrant_source_script().into_string()),
         ("vmware_utility", vmware_utility_script().into_string()),
         ("virtualbox", virtualbox_script().into_string()),
         ("awscli", awscli_script().into_string()),
@@ -122,7 +124,7 @@ fn source(path: &str) -> String {
     std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(path)).unwrap()
 }
 
-/// The removal scripts, through each package manager, and the AWS CLI's.
+/// The removal scripts, through each package manager, the AWS CLI's and a source-built Vagrant's.
 fn removal_scripts() -> Vec<(String, String)> {
     use crate::host::LinuxPackages;
     use crate::install::linux::{AWS_CLI_REMOVAL, removal_script};
@@ -131,6 +133,7 @@ fn removal_scripts() -> Vec<(String, String)> {
         ("apt removal".to_owned(), removal_script(LinuxPackages::Apt, &names).into_string()),
         ("dnf removal".to_owned(), removal_script(LinuxPackages::Dnf, &names).into_string()),
         ("aws removal".to_owned(), AWS_CLI_REMOVAL.to_owned()),
+        ("vagrant source removal".to_owned(), vagrant_source_removal().into_string()),
     ]
 }
 

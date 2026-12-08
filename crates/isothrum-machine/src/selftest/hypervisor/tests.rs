@@ -253,6 +253,27 @@ fn the_vagrantfile_names_the_vm_and_marks_it_as_the_tests() {
     assert_eq!(uname_line("\n Linux 6.6 x86_64\n"), "Linux 6.6 x86_64");
 }
 
+/// On an arm64 Linux computer libvirt refuses vagrant-libvirt's defaults (an x86 PC's): the test's
+/// libvirt VM boots with UEFI, without PS/2, with KVM's CPU there, and only there (Vagrant's Ruby
+/// tells).
+#[test]
+fn a_libvirt_vm_on_arm64_boots_with_uefi_and_without_ps2() {
+    let vm = TestVm::new("Isothrum test VM", "isothrum-selftest");
+    let v = vagrantfile(&vm, Provider::Libvirt, "generic/alpine319", None, Path::new("/data/selftest/vm"));
+    let block = v.split("config.vm.provider \"libvirt\" do |h|").nth(1).unwrap_or_default();
+    let arm64 = block.split("if RUBY_PLATFORM.start_with?(\"aarch64\")").nth(1).unwrap_or_default();
+    for line in [
+        "h.loader = \"/usr/share/AAVMF/AAVMF_CODE.fd\"",
+        "h.nvram = \"\"",
+        "h.inputs = []",
+        "h.cpu_mode = \"host-passthrough\"",
+    ] {
+        assert!(arm64.lines().any(|l| l.trim() == line), "{line}: {v}");
+    }
+    let virtualbox = vagrantfile(&vm, Provider::Virtualbox, "generic/alpine319", None, Path::new("/data/selftest/vm"));
+    assert!(!virtualbox.contains("RUBY_PLATFORM"), "{virtualbox}");
+}
+
 #[tokio::test]
 async fn a_hypervisor_tool_off_path_is_asked_where_its_app_installs_it() {
     let dir = tempfile::tempdir().expect("a folder");
