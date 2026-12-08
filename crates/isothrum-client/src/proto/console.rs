@@ -58,6 +58,14 @@ pub enum ConsoleEndpoint {
         /// The server's certificate isn't verified.
         insecure: bool,
     },
+    /// An ESXi host's VNC websocket for one VM: connect to `websocket` (its certificate pinned,
+    /// not chain-verified, when `insecure`), then speak VNC with no password.
+    EsxiWebMks {
+        /// The websocket's URL (it holds the ticket).
+        websocket: String,
+        /// The host's certificate isn't chain-verified.
+        insecure: bool,
+    },
 }
 
 impl ReachedConsole {
@@ -73,6 +81,10 @@ impl ReachedConsole {
                 header: vnc.authorization.0.clone(),
                 authorization: vnc.authorization.1.expose().to_owned(),
                 insecure: vnc.insecure,
+            },
+            isothrum_runner::Endpoint::EsxiWebMks(mks) => ConsoleEndpoint::EsxiWebMks {
+                websocket: mks.websocket.expose().to_owned(),
+                insecure: mks.insecure,
             },
             _ => return None,
         };
@@ -112,6 +124,7 @@ impl fmt::Debug for ConsoleEndpoint {
                 .field("header", header)
                 .field("insecure", insecure)
                 .finish_non_exhaustive(),
+            ConsoleEndpoint::EsxiWebMks { insecure, .. } => f.debug_struct("EsxiWebMks").field("insecure", insecure).finish_non_exhaustive(),
         }
     }
 }

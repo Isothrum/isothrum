@@ -32,6 +32,13 @@ Terraform), usable on any project of those formats.
 
 ### Added
 
+- **An ESXi VM's screen, through the host's API.** A Vagrant run on ESXi now offers each VM's
+  graphical console as VNC: `screen` (`graphical_console`) signs in to the host's API with the
+  run's `ESXI_USERNAME` and `ESXI_PASSWORD`, asks for the VM's `webmks` ticket, logs out, and
+  gives the VM's websocket (`Endpoint::EsxiWebMks`, `esxi_web_mks` on the wire), which speaks
+  VNC with no password of its own. The host's certificate is checked by the system's trust store,
+  or by the SHA-256 fingerprint the run gives as `ESXI_TLS_FINGERPRINT`: the password is never
+  sent to a host that isn't verified.
 - **A setup installs Vagrant on Linux arm64, built from HashiCorp's source.** HashiCorp ships
   no Linux arm64 build, and the distributions' own Vagrant is older than the 2.4.0 a run needs
   (Debian 13's 2.3.7 adds a box's `x86_64` build on an arm64 computer), so a setup left Vagrant

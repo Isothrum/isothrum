@@ -44,8 +44,9 @@ impl Request {
     }
 }
 
-/// How the test answers a request: its HTTP status and its body (JSON).
-type Answer = dyn Fn(&Request) -> (u16, String) + Send + Sync;
+/// How the test answers a request: its HTTP status, its headers beyond the server's own, and its
+/// body.
+type Answer = dyn Fn(&Request) -> (u16, Vec<(String, String)>, String) + Send + Sync;
 
 /// The server, serving until it drops.
 pub struct Server {
@@ -62,6 +63,19 @@ impl Server {
     ///
     /// The loopback has no free port, or the test certificate isn't read.
     pub async fn start(answer: impl Fn(&Request) -> (u16, String) + Send + Sync + 'static) -> std::io::Result<Server> {
+        Server::start_with_headers(move |r| {
+            let (status, body) = answer(r);
+            (status, Vec::new(), body)
+        })
+        .await
+    }
+
+    /// [`Server::start`], `answer` giving each answer's own headers too (a `Set-Cookie`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Server::start`].
+    pub async fn start_with_headers(answer: impl Fn(&Request) -> (u16, Vec<(String, String)>, String) + Send + Sync + 'static) -> std::io::Result<Server> {
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec()));
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_safe_default_protocol_versions()
@@ -136,10 +150,16 @@ async fn serve(stream: tokio_rustls::server::TlsStream<tokio::net::TcpStream>, a
         headers,
         body: String::from_utf8_lossy(&body).into_owned(),
     };
-    let (status, text) = answer(&request);
+    let (status, extra, text) = answer(&request);
     kept.lock().unwrap_or_else(PoisonError::into_inner).push(request);
+    let extra = extra.iter().fold(String::new(), |mut out, (n, v)| {
+        for part in [n.as_str(), ": ", v.as_str(), "\r\n"] {
+            out.push_str(part);
+        }
+        out
+    });
     let response = format!(
-        "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
         text.len()
     );
     let mut writer = reader.into_inner();

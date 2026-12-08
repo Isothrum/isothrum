@@ -866,6 +866,15 @@ mod tests {
             address: SocketAddr::from(([127, 0, 0, 1], 5901)),
         };
         assert_eq!(serde_json::to_value(&loopback).unwrap(), json!({"at": "loopback", "address": "127.0.0.1:5901"}));
+        let esxi = ConsoleEndpoint::EsxiWebMks {
+            websocket: "wss://esxi/ticket/t1ck".into(),
+            insecure: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&esxi).unwrap(),
+            json!({"at": "esxi_web_mks", "websocket": "wss://esxi/ticket/t1ck", "insecure": true})
+        );
+        assert!(!format!("{esxi:?}").contains("t1ck"), "its ticket never shows");
     }
 
     #[test]

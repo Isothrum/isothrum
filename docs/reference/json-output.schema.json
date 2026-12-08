@@ -2133,7 +2133,7 @@
           ]
         },
         "websocket": {
-          "description": "Proxmox VE's VNC websocket; its ticket is hidden unless `--show-password`.",
+          "description": "Proxmox VE's or an ESXi host's VNC websocket; its ticket is hidden unless\n`--show-password`.",
           "type": [
             "string",
             "null"
