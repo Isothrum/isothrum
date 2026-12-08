@@ -169,24 +169,6 @@ jobs:
           tool: cargo-nextest@0.9.151,cargo-llvm-cov@0.9.1
       - run: cargo run -q -p xtask --locked -- check --only coverage
 
-  semver:
-    name: SemVer against the last release
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Only main writes the cache, so a pull request can't seed what it builds with.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The release type comes from crates.io's latest isothrum-runner (xtask/src/check.rs).
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-semver-checks@0.51.0
-      - run: cargo run -q -p xtask --locked -- check --only semver
-
   msrv:
     name: The crates on the workspace's rust-version
     runs-on: ubuntu-24.04

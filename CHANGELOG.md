@@ -11,7 +11,12 @@ Terraform), usable on any project of those formats.
 
 ### Changed
 
-- **Breaking: `Dependency` has a new case, `SessionManagerPlugin`** (`session-manager-plugin` on
+- **The crates' Rust API is no longer covered by the version's promise.** A change to it alone
+  is now a minor release, not a major; the CLI, its `--json` output, the event and status
+  schemas, the codes and `state.db` stay versioned as before ([Policies](docs/policies.md)).
+  A program built on the crates pins their exact version. CI's `cargo semver-checks` step is
+  gone.
+- **Rust API: `Dependency` has a new case, `SessionManagerPlugin`** (`session-manager-plugin` on
   the wire): the AWS CLI's Session Manager plugin, which ECS Exec needs. A match on `Dependency`
   outside Isothrum names it. A setup installs it on macOS (AWS's own signed package, linked
   onto `PATH`) and on Windows (winget's `Amazon.SessionManagerPlugin`); on Linux AWS ships it
