@@ -75,7 +75,7 @@ mod spawn;
 pub mod v1;
 pub mod wire;
 
-pub use client::{Accepted, Client, Followed, HeldConsole, Subscription};
+pub use client::{Accepted, Client, Followed, HeldConsole, ShellInto, Subscription};
 pub use discovery::{BUILD_ENV, ServiceInfo, ServicePaths, build_of};
 pub use error::ClientError;
 pub use isothrum_runner::InputVariable;

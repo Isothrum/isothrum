@@ -218,6 +218,10 @@ pub enum Command {
         /// Where it is opened from (default: where its record says).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<Target>,
+        /// The values and secrets the run's tool reads to reach the machine, beside the ones its
+        /// record keeps (an ESXi host's password); none by default.
+        #[serde(default, skip_serializing_if = "OpOptions::is_empty")]
+        options: OpOptions,
         /// The machine.
         machine: String,
         /// The account to open it as.
@@ -749,6 +753,7 @@ mod tests {
             command: Command::ConsoleCommand {
                 run,
                 target: Some(Target::new("/stacks/web", None)),
+                options: OpOptions::default(),
                 machine: "web".into(),
                 user: Some("root".into()),
             },
@@ -763,6 +768,32 @@ mod tests {
             assert_eq!(command.op(), None, "{command:?} queues nothing");
             assert!(command.is_question(), "{command:?} is a question");
         }
+    }
+
+    /// Regression: a shell's request carried no options, so an ESXi run's shell had no password.
+    #[test]
+    fn a_shells_options_reach_the_service_and_an_older_clients_shell_has_none() {
+        let secrets = std::iter::once(("ESXI_PASSWORD".to_owned(), "s3cret".to_owned())).collect();
+        let shell = round_trip(&Request {
+            id: 9,
+            command: Command::ConsoleCommand {
+                run: RunName::new("web").unwrap(),
+                target: None,
+                options: OpOptions {
+                    secrets,
+                    ..OpOptions::default()
+                },
+                machine: "web".into(),
+                user: None,
+            },
+        });
+        assert_eq!(shell["options"]["secrets"]["ESXI_PASSWORD"], "s3cret");
+        let old = json!({"id": 10, "cmd": "console_command", "run": "web", "machine": "web"});
+        let old: Request = serde_json::from_value(old).unwrap();
+        assert!(
+            matches!(old.command, Command::ConsoleCommand { ref options, .. } if options.is_empty()),
+            "{old:?}"
+        );
     }
 
     #[test]

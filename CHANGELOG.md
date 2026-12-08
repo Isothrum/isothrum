@@ -61,8 +61,19 @@ Terraform), usable on any project of those formats.
   `proxmox_endpoint` output. A run the server can't be asked for, that doesn't answer, whose
   credentials may not read a node's status (no Sys.Audit), or whose `TF_CLI_ARGS` may give the
   variables goes on; only a sign-in the server refuses is `server_auth_failed`.
+- **`Run::console_command_with`, `Client::console_command_with`**: a shell into a run's machine
+  whose tool is given values and secrets beside the ones the run keeps, as a status read or a
+  graphical console takes them (`ConsoleCommand`'s `options` on the wire, none by default; the
+  service's `Engine::console_command_with`, by default the console without them). The client's
+  takes the machine and account as a `ShellInto`.
 
 ### Fixed
+
+- **A shell into a Vagrant VM on ESXi gets the host's password.** `console_command` gave the
+  run's tool no secret, so the shell's `vagrant ssh` stopped at the plugin's "Unable to read
+  environment variable: ESXI_PASSWORD": `ESXI_PASSWORD` is never stored with the run. The
+  password given to `console_command_with` is now in the shell's variables (as every other run's
+  value is), for the shell's own process only.
 
 - **A setup on Linux arm64 no longer plans a Vagrant plugin it can't install.** HashiCorp ships
   no Linux arm64 build of Vagrant, so a setup leaves Vagrant to its user there; its plan still
