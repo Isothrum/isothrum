@@ -232,3 +232,22 @@ async fn two_reads_of_a_run_at_once_never_meet_each_others_locks() {
     }
     assert!(screen.as_ref().err().is_none_or(|e| !e.to_string().contains("another process")), "{screen:?}");
 }
+
+/// Regression: an app's "Open in VMware ESXi" waited minutes, its read in line behind the
+/// status reads the app polls (each a minute or more on ESXi). A machine the run read running
+/// moments ago opens in its app without another read; one it never read running is read.
+#[tokio::test(start_paused = true)]
+async fn a_machine_read_running_moments_ago_opens_in_its_app_without_another_read() {
+    let (stack, _fake, _root, project, runner) = stack();
+    let opts = virtualbox();
+    let run = runner.open(&project, None).expect("opened");
+    assert!(up_and_read(&run, &opts).await.live);
+    let before = model(&stack).reads;
+
+    let opened = run.native_console("web", &opts).await;
+    assert!(opened.as_ref().err().is_none_or(|e| e.code() != ErrorCode::MachineUnknown), "{opened:?}");
+    assert_eq!(model(&stack).reads, before, "Vagrant isn't asked again");
+
+    let never_up = run.native_console("toolbox", &opts).await.expect_err("toolbox isn't up");
+    assert_eq!(model(&stack).reads, before + 1, "a machine not read running is read: {never_up}");
+}
