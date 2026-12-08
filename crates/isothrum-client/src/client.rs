@@ -6,6 +6,7 @@ mod home;
 pub use console::HeldConsole;
 use events::OperationEvents;
 pub use events::{Followed, Subscription};
+pub use home::ShellInto;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;

@@ -62,7 +62,7 @@ pub(crate) async fn serve(stream: Stream, shared: Arc<Shared>) {
 /// What a connection's loop meets next.
 enum Next {
     /// A request read (or none: the client closed; or a line that isn't one).
-    Read(std::io::Result<Option<Request>>),
+    Read(std::io::Result<Option<Box<Request>>>),
     /// The service stopped.
     Stopped,
     /// The tunnel of the connection's console ended on its own (its request's id, and how).
@@ -151,12 +151,12 @@ impl Session {
     /// console ended (the client told why).
     async fn next_request(&mut self, reader: &mut LineReader<tokio::io::ReadHalf<Stream>>, closed: &mut tokio::sync::watch::Receiver<bool>) -> Option<Request> {
         let next = tokio::select! {
-            next = reader.next::<Request>() => Next::Read(next),
+            next = reader.next::<Request>() => Next::Read(next.map(|r| r.map(Box::new))),
             _ = closed.wait_for(|stopped| *stopped) => Next::Stopped,
             (id, reason) = self.tunnel_closed() => Next::TunnelEnded(id, reason),
         };
         match next {
-            Next::Read(Ok(request)) => request,
+            Next::Read(Ok(request)) => request.map(|r| *r),
             Next::Read(Err(e)) => {
                 let refused = error(0, ErrorCode::Usage, format!("a line that isn't a request: {e}"));
                 drop(self.outbox.send(refused).await);
@@ -333,9 +333,15 @@ async fn engine_answer(shared: &Shared, id: u64, command: Command) -> Result<Rep
             let status = shared.reads.status(&run, asked.clone(), read).await?;
             Reply::Status { id, status: Box::new(status) }
         }
-        Command::ConsoleCommand { run, target, machine, user } => {
+        Command::ConsoleCommand {
+            run,
+            target,
+            options,
+            machine,
+            user,
+        } => {
             let at = opened(&run, target.as_ref());
-            let shell = engine.console_command(at, &machine, user.as_deref()).await?;
+            let shell = engine.console_command_with(at, &options, &machine, user.as_deref()).await?;
             Reply::Shell { id, command: shell }
         }
         Command::NativeConsole { run, target, options, machine } => {

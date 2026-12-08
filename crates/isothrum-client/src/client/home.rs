@@ -11,6 +11,15 @@ use crate::proto::{Command, OpOptions, Target};
 use crate::v1::RunRow;
 use crate::wire::write_line;
 
+/// The machine a shell opens into, and the account it opens as (none: the format's own).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShellInto<'a> {
+    /// The machine.
+    pub machine: &'a str,
+    /// The account to open it as.
+    pub user: Option<&'a str>,
+}
+
 impl Client {
     /// `command`'s reply, as `pick` takes it; a reply of another kind is a protocol error.
     async fn answer<T>(&self, command: Command, pick: impl FnOnce(Reply) -> std::result::Result<T, Box<Reply>>) -> Result<T> {
@@ -62,9 +71,22 @@ impl Client {
     ///
     /// Where the run's format has no way in; the connection ended.
     pub async fn console_command(&self, run: &RunName, target: Option<Target>, machine: &str, user: Option<&str>) -> Result<ShellCommand> {
+        self.console_command_with(run, target, OpOptions::default(), ShellInto { machine, user }).await
+    }
+
+    /// [`Self::console_command`], the run's tool given `options`' values and secrets beside the
+    /// ones its record keeps: what it reads to reach the machine and the record doesn't keep (an
+    /// ESXi host's password, which `vagrant ssh` needs to find a VM's address there).
+    ///
+    /// # Errors
+    ///
+    /// Where the run's format has no way in; the connection ended.
+    pub async fn console_command_with(&self, run: &RunName, target: Option<Target>, options: OpOptions, into: ShellInto<'_>) -> Result<ShellCommand> {
+        let ShellInto { machine, user } = into;
         let command = Command::ConsoleCommand {
             run: run.clone(),
             target,
+            options,
             machine: machine.to_owned(),
             user: user.map(str::to_owned),
         };
