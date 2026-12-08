@@ -42,9 +42,10 @@ pub enum Target {
         /// The cloud.
         cloud: Cloud,
     },
-    /// A public cloud's container service (AWS's ECS), through its Terraform provider and its
-    /// CLI; on AWS a console and a command go through ECS Exec, which needs the CLI's Session
-    /// Manager plugin.
+    /// A public cloud's container service (AWS's ECS, Azure's Container Apps, Google Cloud's
+    /// Cloud Run), through its Terraform provider and its CLI. On AWS a console and a command go
+    /// through ECS Exec, which needs the CLI's Session Manager plugin; on Azure through the CLI's
+    /// own `az containerapp exec`; Cloud Run has none.
     CloudContainers {
         /// The cloud.
         cloud: Cloud,
@@ -187,7 +188,8 @@ pub fn cloud_cli(cloud: Cloud) -> Option<Dependency> {
 }
 
 /// What a cloud's container service is reached through beside its CLI, where it needs more:
-/// AWS's ECS Exec, its Session Manager plugin.
+/// AWS's ECS Exec, its Session Manager plugin. Azure's CLI has its exec built in, and Cloud Run
+/// has none.
 #[must_use]
 pub fn exec_plugin(cloud: Cloud) -> Option<Dependency> {
     match cloud {

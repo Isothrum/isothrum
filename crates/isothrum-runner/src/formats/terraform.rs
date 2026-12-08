@@ -37,7 +37,9 @@
 
 mod adopt;
 mod console;
+mod container_apps;
 mod ecs;
+mod exec_session;
 mod headroom;
 mod jump;
 mod machines;
