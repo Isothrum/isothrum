@@ -58,14 +58,14 @@ const PARALLELS: &str = "/Applications/Parallels Desktop.app";
 const UTM: &str = "/Applications/UTM.app";
 
 /// The run variable vagrant-vmware-esxi reads its host from.
-const ESXI_HOST_VAR: &str = "ESXI_HOSTNAME";
+pub(super) const ESXI_HOST_VAR: &str = "ESXI_HOSTNAME";
 
 /// The run variables vagrant-vmware-esxi reads its user and password from.
-const ESXI_USER_VAR: &str = "ESXI_USERNAME";
-const ESXI_PASSWORD_VAR: &str = "ESXI_PASSWORD";
+pub(super) const ESXI_USER_VAR: &str = "ESXI_USERNAME";
+pub(super) const ESXI_PASSWORD_VAR: &str = "ESXI_PASSWORD";
 
 /// The run variable that pins the ESXi host's certificate: its SHA-256 fingerprint.
-const ESXI_PIN_VAR: &str = "ESXI_TLS_FINGERPRINT";
+pub(super) const ESXI_PIN_VAR: &str = "ESXI_TLS_FINGERPRINT";
 
 /// The provider Vagrant names `id`.
 fn provider_of(id: &str) -> Option<Provider> {
@@ -147,15 +147,7 @@ async fn esxi(cx: &ToolCx<'_>, machine: &str) -> Result<Console> {
     if !id.chars().all(|c| c.is_ascii_digit()) || id.is_empty() {
         return Err(no_console(machine, format!("its ESXi VM id `{}` isn't one", id.escape_debug())));
     }
-    let trust = match cx.var(ESXI_PIN_VAR) {
-        None => Trust::System,
-        Some(pin) => Trust::Pinned(Some(Fingerprint::parse(&pin).ok_or_else(|| {
-            no_console(
-                machine,
-                format!("`{ESXI_PIN_VAR}` isn't a SHA-256 certificate fingerprint (64 hex digits, colons optional)"),
-            )
-        })?)),
-    };
+    let trust = esxi_trust(cx).map_err(|reason| no_console(machine, reason))?;
     let (Some(user), Some(password)) = (cx.var(ESXI_USER_VAR), cx.var(ESXI_PASSWORD_VAR)) else {
         return Err(no_console(
             machine,
@@ -183,6 +175,17 @@ async fn esxi(cx: &ToolCx<'_>, machine: &str) -> Result<Console> {
         insecure: matches!(trust, Trust::Pinned(_)),
     });
     Ok(Console::new(machine, ConsoleProtocol::Vnc, endpoint).with_note(Some("through the ESXi host's API")))
+}
+
+/// How the run trusts the ESXi host's certificate: by its pinned fingerprint
+/// (`ESXI_TLS_FINGERPRINT`), else by the system's trust store; why not when the pin isn't one.
+pub(super) fn esxi_trust(cx: &ToolCx<'_>) -> std::result::Result<Trust, String> {
+    match cx.var(ESXI_PIN_VAR) {
+        None => Ok(Trust::System),
+        Some(pin) => Fingerprint::parse(&pin)
+            .map(|f| Trust::Pinned(Some(f)))
+            .ok_or_else(|| format!("`{ESXI_PIN_VAR}` isn't a SHA-256 certificate fingerprint (64 hex digits, colons optional)")),
+    }
 }
 
 /// The ESXi host the run names, checked to be one.

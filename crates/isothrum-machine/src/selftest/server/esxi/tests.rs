@@ -122,10 +122,21 @@ fn the_vagrantfile_names_the_vm_and_the_host_and_reads_the_password_from_the_run
     ] {
         assert!(text.contains(line), "{line} missing from\n{text}");
     }
-    assert!(!text.contains("esxi_disk_store"), "the plugin picks the datastore when none is given");
+    assert!(
+        text.contains("v.esxi_disk_store = ENV['ESXI_DATASTORE'] if ENV['ESXI_DATASTORE']"),
+        "the runner's pick when none is given"
+    );
     assert!(!text.contains("pw'd"));
     assert_eq!(esxi.options().secrets.get(PASSWORD).map(SecretValue::expose), Some("pw'd"));
     assert_eq!(esxi.options().provider, Some(Provider::VmwareEsxi));
+    let env = |o: &RunOptions, k: &str| o.env.get(k).cloned();
+    assert_eq!(env(&esxi.options(), "ESXI_HOSTNAME").as_deref(), Some("esxi.lan"));
+    assert_eq!(env(&esxi.options(), "ESXI_USERNAME").as_deref(), Some("root"));
+    assert_eq!(env(&esxi.options(), "ESXI_TLS_FINGERPRINT"), None);
+    esxi.tls_fingerprint = Some("AB:CD".into());
+    esxi.datastore = Some("ssd".into());
+    assert_eq!(env(&esxi.options(), "ESXI_TLS_FINGERPRINT").as_deref(), Some("AB:CD"));
+    assert!(esxi.project(&TestVm::new("vm", "probe")).1.contains("v.esxi_disk_store = 'ssd'"));
     assert_eq!(esxi.ssh_address(), "esxi.lan:2222");
     assert_eq!(Esxi::new("fd00::7", "root", SecretValue::new("x")).ssh_address(), "[fd00::7]:22");
 }
