@@ -13,18 +13,18 @@
 //! - The plugin ends the session when its input ends: the call's input is held open until it
 //!   exits.
 
-use super::{Module, READ_LIMIT, Ran};
+use super::{Module, READ_LIMIT, Ran, exec_session};
 use crate::Result;
 use crate::cli::CliError;
 use crate::cli::terraform as tf;
 use crate::console::ShellCommand;
 use crate::error::Error;
 
-/// The output naming each service machine's container: `{ app = "web" }`.
-const CONTAINERS_OUTPUT: &str = "containers";
-
 /// The line a command's exit status is printed on, last: `isothrum-exit:<status>`.
 const EXIT_MARK: &str = "isothrum-exit:";
+
+/// The resource type of an ECS service.
+pub(super) const KIND: &str = "aws_ecs_service";
 
 /// The plugin's tool name, as a missing one is named.
 const PLUGIN: &str = "session-manager-plugin";
@@ -43,19 +43,6 @@ pub(super) struct Target {
     container: String,
 }
 
-/// The machine and container `machine` names: `app` or `app/sidecar`. A service whose own name
-/// holds a `/` (a key, `app["team/a"]`) is that service, whole (`is_service`); a container is
-/// split off only outside a key.
-fn split(machine: &str, is_service: impl Fn(&str) -> bool) -> (&str, Option<&str>) {
-    if is_service(machine) {
-        return (machine, None);
-    }
-    match machine.rsplit_once('/') {
-        Some((service, container)) if !service.is_empty() && !container.is_empty() && !container.contains(['[', ']', '"']) => (service, Some(container)),
-        _ => (machine, None),
-    }
-}
-
 /// The region of an ARN (`arn:aws:ecs:eu-west-3:…`).
 fn region_of(arn: &str) -> Option<String> {
     let mut parts = arn.split(':');
@@ -71,12 +58,12 @@ fn region_of(arn: &str) -> Option<String> {
 /// `unsupported` when the service doesn't take ECS Exec, or the state doesn't say its cluster.
 pub(super) fn target(held: &tf::Shown, outputs: &std::collections::BTreeMap<String, tf::Output>, machine: &str) -> Result<Option<Target>> {
     let service_named = |name: &str| {
-        held.managed.iter().find_map(|r| {
+        held.managed.iter().filter(|r| r.kind == KIND).find_map(|r| {
             let facts = r.service.as_ref()?;
             (super::machines::machine_name(&r.address, &r.kind) == name).then_some(facts)
         })
     };
-    let (name, container) = split(machine, |m| service_named(m).is_some());
+    let (name, container) = exec_session::split(machine, |m| service_named(m).is_some());
     let found = service_named(name);
     let Some(facts) = found else { return Ok(None) };
     let no = |why: &str| Error::Unsupported {
@@ -87,11 +74,7 @@ pub(super) fn target(held: &tf::Shown, outputs: &std::collections::BTreeMap<Stri
     }
     let cluster = facts.cluster.clone().ok_or_else(|| no("the state doesn't say its cluster"))?;
     let service = facts.name.clone().ok_or_else(|| no("the state doesn't say its service's name"))?;
-    let named = outputs
-        .get(CONTAINERS_OUTPUT)
-        .and_then(|o| o.value.get(name))
-        .and_then(serde_json::Value::as_str)
-        .filter(|c| !c.is_empty());
+    let named = exec_session::named_container(outputs, name);
     let container = container.or(named).unwrap_or(&service).to_owned();
     Ok(Some(Target {
         region: region_of(&cluster),
@@ -202,10 +185,7 @@ fn read_session(lines: &[String]) -> (String, Option<i32>) {
         }
         out.push(line);
     }
-    while out.last().is_some_and(|l| l.trim().is_empty()) {
-        out.pop();
-    }
-    (out.join("\n"), exit)
+    (exec_session::output_of(out), exit)
 }
 
 /// Whether the AWS CLI said its Session Manager plugin isn't installed.
@@ -231,21 +211,8 @@ pub(super) async fn exec(module: &Module<'_, '_>, target: &Target, argv: &[Strin
     if plugin_missing(&said) {
         return Err(module.error("exec", CliError::<String>::Missing { tool: PLUGIN }));
     }
-    let (stdout, exit) = read_session(&out.stdout);
-    let Some(exit) = exit else {
-        return Err(module.error(
-            "exec",
-            CliError::Failed {
-                tool: "aws",
-                failure: format!("the ECS Exec session into `{}` ended before the command did: {}", target.service, out.reason()),
-            },
-        ));
-    };
-    Ok(Ran {
-        exit,
-        stdout,
-        stderr: String::new(),
-    })
+    let session = format!("the ECS Exec session into `{}`", target.service);
+    exec_session::ran(module, "aws", &out, read_session(&out.stdout), &session)
 }
 
 /// The console into `target`'s container: its login shell (`bash`, else `sh`), or `user`'s

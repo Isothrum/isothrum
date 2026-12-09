@@ -19,6 +19,8 @@ mod shim;
 mod stopping;
 mod system;
 mod tail;
+#[cfg(unix)]
+mod terminal;
 #[cfg(any(windows, test))]
 mod win_command;
 
@@ -63,6 +65,11 @@ pub struct ProcessSpec {
     /// ends what it does when its input ends (the Session Manager plugin of `aws ecs
     /// execute-command`).
     pub held_stdin: bool,
+    /// Its standard input is a terminal of its own, when no `stdin` file is given: this text is
+    /// typed into it, and the terminal stays open until it exits (default: none). For a tool
+    /// that reads its input from a terminal only (`az containerapp exec`). A terminal is given on
+    /// Unix only: elsewhere the tool doesn't start.
+    pub terminal_input: Option<String>,
     /// The folder the tool is recorded in while it runs (its process group; its process tree on
     /// Windows), so the next operation can end it if the process that started it is killed first
     /// (default: not recorded). An operation's tools are recorded in the run's state folder.

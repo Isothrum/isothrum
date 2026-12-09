@@ -16,27 +16,32 @@ pub(crate) struct Resource {
     pub(crate) tainted: bool,
     /// What its attributes say of the VM it is, when it is one.
     pub(crate) vm: VmFacts,
-    /// What its attributes say of the container service it is, when it is one (an
-    /// `aws_ecs_service`).
+    /// What its attributes say of the container service it is, when it is one
+    /// ([`SERVICE_TYPES`]).
     pub(crate) service: Option<ServiceFacts>,
 }
 
-/// What an ECS service's attributes say of it: where it runs, and whether ECS Exec reaches its
-/// tasks.
+/// What a container service's attributes say of it: where it runs, and whether a command can be
+/// run in its container.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ServiceFacts {
-    /// Its cluster, as the provider writes it (`cluster`: its ARN, or its name).
+    /// An ECS service's cluster, as the provider writes it (`cluster`: its ARN, or its name).
     pub(crate) cluster: Option<String>,
-    /// Its name in the cluster (`name`).
+    /// A container app's resource group (`resource_group_name`).
+    pub(crate) group: Option<String>,
+    /// Its name (`name`).
     pub(crate) name: Option<String>,
-    /// Its tasks take ECS Exec (`enable_execute_command`).
+    /// A command can be run in its container: an ECS service's tasks take ECS Exec
+    /// (`enable_execute_command`), a container app's replicas always do, a Cloud Run service's
+    /// never.
     pub(crate) exec: bool,
     /// How many tasks it keeps running (`desired_count`): none runs at 0.
     pub(crate) desired: Option<u64>,
 }
 
-/// The resource types that are a container service, each machine one of its tasks.
-pub(crate) const SERVICE_TYPES: [&str; 1] = ["aws_ecs_service"];
+/// The resource types that are a container service, each machine its running container: an ECS
+/// service's task, a container app's replica, a Cloud Run service's instance.
+pub(crate) const SERVICE_TYPES: [&str; 3] = ["aws_ecs_service", "azurerm_container_app", "google_cloud_run_v2_service"];
 
 /// What a VM resource's attributes say of it, read by the names the providers give them; each
 /// none where its provider writes no such attribute.
@@ -212,8 +217,13 @@ impl Attributes {
     fn service(&self, kind: &str) -> Option<ServiceFacts> {
         SERVICE_TYPES.contains(&kind).then(|| ServiceFacts {
             cluster: scalar(self.rest.get("cluster")),
+            group: scalar(self.rest.get("resource_group_name")),
             name: scalar(self.rest.get("name")),
-            exec: self.shaped::<bool>("enable_execute_command").unwrap_or(false),
+            exec: match kind {
+                "azurerm_container_app" => true,
+                "aws_ecs_service" => self.shaped::<bool>("enable_execute_command").unwrap_or(false),
+                _ => false,
+            },
             desired: self.shaped::<u64>("desired_count"),
         })
     }

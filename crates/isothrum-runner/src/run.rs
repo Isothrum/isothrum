@@ -521,7 +521,7 @@ impl<'r> Running<'r> {
         self.console_command_with(machine, user, &RunOptions::new()).await
     }
 
-    /// [`Run::console_command`], its tool given `opts`' values and secrets beside the ones the
+    /// [`Self::console_command`], its tool given `opts`' values and secrets beside the ones the
     /// run's record keeps: what a run's tool reads to reach its machines (an ESXi host's password,
     /// which `vagrant ssh` needs to find a VM's address there) and the record doesn't keep.
     ///

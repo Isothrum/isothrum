@@ -68,10 +68,23 @@ Terraform), usable on any project of those formats.
   until it ends ([the module contract](docs/reference/terraform.md)). A service that keeps no
   task running (`desired_count = 0`) is a stopped machine; a service named by a key that holds
   a `/` (`app["team/a"]`) is reached whole, its container split off only after the key.
+- **A Terraform module's Container Apps and Cloud Run services are machines.** Each managed
+  `azurerm_container_app` is a machine named after its resource, its replica reached through
+  `az containerapp exec` (the Azure CLI's own, nothing more to install): `exec` types the command
+  into the container's `sh`, encoded, and reads its output and its status between two lines it
+  prints, since the CLI runs one program with no arguments, reads its input from a terminal only
+  and gives no exit status back. `console` is the container's `sh` (a console as a user is
+  refused: the CLI passes no arguments). The container is the one `<machine>/<container>` names,
+  else the module's `containers` output's, else the app's first. Each managed
+  `google_cloud_run_v2_service` is a machine too, which nothing is run in: Cloud Run has no exec
+  ([the module contract](docs/reference/terraform.md)).
+- **`ProcessSpec::terminal_input`**: a tool's input a terminal of its own (a raw pseudo-terminal,
+  on Unix only), the given text typed into it and the terminal kept open until it exits, for a
+  tool that reads its input from a terminal only.
 - **`Dependency::name`**: a tool as a person reads it in a sentence ("the AWS CLI", "WSL 2"),
   the names the CLI's messages use.
-- **`Target::CloudContainers { cloud }`**: a cloud's container service. On AWS it needs the CLI
-  and its Session Manager plugin; a run that fails for want of the plugin names its requirement
+- **`Target::CloudContainers { cloud }`**: a cloud's container service (ECS, Container Apps,
+  Cloud Run). It needs the cloud's CLI, and on AWS its Session Manager plugin; a run that fails for want of the plugin names its requirement
   (`Requirement::for_program("session-manager-plugin")`).
 - **`ProcessSpec::held_stdin`**: a tool's input a pipe kept open, with nothing written to it,
   until it exits, for a tool that ends its work when its input ends.
@@ -96,6 +109,17 @@ Terraform), usable on any project of those formats.
   takes the machine and account as a `ShellInto`.
 
 ### Fixed
+
+- Vagrant: a machine's `provision` step is done once the next machine begins after it, not when
+  the whole `up` ends. Adding a machine to a running run re-runs the others' provisioners first,
+  and each stayed in progress until the new machine was up, a long upload on ESXi.
+
+- **An operation no longer runs into its own runner's status read.** A read already asking
+  Vagrant when an operation began went on beside it: on ESXi, where each Vagrant call takes
+  seconds, an update adding a machine met the read's lock once it had announced provisioning,
+  which isn't made again, and failed with "another process holds the machine's lock". An
+  operation now waits for a read of its runner already under way before it acts, and a status or
+  screen read that waited behind it reads the run as last read, asking nothing.
 
 - **Opening a VM in its hypervisor's own app no longer waits minutes on ESXi.** `screen --app`
   (`native_console`) read the run again before answering, in line behind the status reads an app
@@ -132,6 +156,13 @@ Terraform), usable on any project of those formats.
   minutes lasted 76. The wait now ends at `docker::START_WAIT` (180 s) after the start steps,
   an ask still running then cut short, and `StartFailed::NoAnswer`'s `waited` is the time
   waited. `docker::START_TRIES` is deprecated: the wait may ask fewer times.
+
+### Security
+
+- **serde_json 1.0.157.** 1.0.154 had three advisories (RUSTSEC-2026-0649, -0650 and -0659):
+  a `RawValue` read from a map holding more than one JSON value, a nesting limit a `RawValue`
+  went around, and undefined behaviour reading a map with `bool` keys. The lockfile and the
+  binaries take the fixed release.
 
 ## [5.0.0] — 2026-12-05
 

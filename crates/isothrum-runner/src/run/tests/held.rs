@@ -41,6 +41,12 @@ fn answer(stack: &Mutex<Stack>, call: &Call) -> Reply {
                 ..Reply::ok("")
             }
         }
+        // An update meets a read under way: Vagrant's index lock, once it announced provisioning.
+        ["up", "--provider", "virtualbox", "--provision"] if stack.reading_until.is_some_and(|until| tokio::time::Instant::now() < until) => {
+            let mut said = locked("web");
+            said.stdout.insert(0, "==> web: Running provisioner: shell...".to_owned());
+            said
+        }
         ["up", "--provider", "virtualbox", ..] => {
             stack.made.insert("web", true);
             Reply {
@@ -264,4 +270,32 @@ async fn a_machine_read_running_moments_ago_reaches_its_screen_without_another_r
     let reached = run.graphical_console("web", &opts).await;
     assert!(reached.as_ref().err().is_none_or(|e| e.code() != ErrorCode::MachineUnknown), "{reached:?}");
     assert_eq!(model(&stack).reads, before, "Vagrant isn't asked again");
+}
+
+/// Regression: an update adding a machine to an ESXi run failed ("another process holds the
+/// machine's lock"): the app's status read was under way, each of its Vagrant calls seconds long,
+/// when the update began, and an update that had announced provisioning isn't made again. An operation
+/// waits for a read of its own runner already asking the tool, and a read waiting behind it then
+/// asks nothing.
+#[tokio::test(start_paused = true)]
+async fn an_operation_waits_for_a_read_under_way_before_it_acts() {
+    let (stack, _fake, _root, project, runner) = stack();
+    let opts = virtualbox();
+    let run = runner.open(&project, None).expect("opened");
+    assert!(up_and_read(&run, &opts).await.live);
+    model(&stack).read_takes = Duration::from_secs(15);
+
+    let update = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        run.update(&opts, &Recorder::new()).await
+    };
+    let later_read = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        run.status_with(&opts).await
+    };
+    let (read, updated, later) = tokio::join!(run.status_with(&opts), update, later_read);
+    assert!(read.expect("the read under way").live);
+    updated.expect("the update went through once the read ended");
+    let later = later.expect("a read during the update");
+    assert!(!later.live, "a read behind the update asks nothing of Vagrant: {later:?}");
 }
