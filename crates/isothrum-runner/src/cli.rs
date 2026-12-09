@@ -127,6 +127,15 @@ impl Call<'_> {
         self.run_spec(tool, spec).await
     }
 
+    /// [`Call::run`], its input a terminal of its own with `input` typed into it, kept open until
+    /// it exits ([`ProcessSpec::terminal_input`]): for a tool that reads its input from a
+    /// terminal only.
+    pub(crate) async fn run_typed<F: Display>(&self, tool: &'static str, args: Vec<String>, input: String) -> Result<Captured, CliError<F>> {
+        let mut spec = self.spec(tool, args);
+        spec.terminal_input = Some(input);
+        self.run_spec(tool, spec).await
+    }
+
     /// Runs `spec` (of `tool`) to its end within the call's limit, each line to the sink.
     async fn run_spec<F: Display>(&self, tool: &'static str, spec: ProcessSpec) -> Result<Captured, CliError<F>> {
         match self.run_once(tool, &spec).await {

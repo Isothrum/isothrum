@@ -49,8 +49,8 @@ const SLEEPS: [(&str, usize, &str); 15] = [
     ),
     (
         "crates/isothrum-runner/src/run/tests/held.rs",
-        2,
-        "Tokio's paused clock: the app reading a run after the time a stand-in machine takes",
+        4,
+        "Tokio's paused clock: the app reading a run after the time a stand-in machine takes, an update begun during a read",
     ),
     (
         "crates/isothrum-runner/src/ssh/tests.rs",

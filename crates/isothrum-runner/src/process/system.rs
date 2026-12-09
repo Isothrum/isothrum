@@ -208,6 +208,7 @@ impl SystemProcesses {
             cwd: spec.cwd.clone(),
             stdin,
             held_stdin: spec.held_stdin,
+            terminal_input: spec.terminal_input.clone(),
         })
     }
 }
@@ -226,14 +227,22 @@ pub(super) struct Launch {
     /// Without an input file, a pipe kept open until it exits instead of the null device: its
     /// write end stays with the child's handle, which lives until it is waited for.
     pub(super) held_stdin: bool,
+    /// Without an input file, a terminal of its own instead, this text typed into it.
+    pub(super) terminal_input: Option<String>,
 }
 
 /// Starts `launch` as the leader of a process group of its own, its output piped.
 #[cfg(unix)]
 #[expect(clippy::disallowed_methods, reason = "the process module's spawner: every tool call of the runner starts here")]
 fn start(launch: Launch) -> std::io::Result<Box<dyn ChildWrapper>> {
+    let mut terminal = None;
     let stdin = match launch.stdin {
         Some(file) => Stdio::from(file),
+        None if launch.terminal_input.is_some() => {
+            let (opened, input) = super::terminal::Terminal::open()?;
+            terminal = Some(opened);
+            input
+        }
         None if launch.held_stdin => Stdio::piped(),
         None => Stdio::null(),
     };
@@ -250,13 +259,23 @@ fn start(launch: Launch) -> std::io::Result<Box<dyn ChildWrapper>> {
         }
     });
     cmd.wrap(process_wrap::tokio::ProcessGroup::leader());
-    cmd.spawn()
+    let child = cmd.spawn()?;
+    Ok(match (terminal, launch.terminal_input) {
+        (Some(terminal), Some(text)) => terminal.typed(child, text)?,
+        _ => child,
+    })
 }
 
 /// Starts `launch` inside a kill-on-close job object of its own, headless, its output piped
 /// ([`super::job`]).
 #[cfg(windows)]
 fn start(launch: Launch) -> std::io::Result<Box<dyn ChildWrapper>> {
+    if launch.stdin.is_none() && launch.terminal_input.is_some() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "it reads from a terminal, which is given on Unix only",
+        ));
+    }
     super::job::spawn(launch)
 }
 

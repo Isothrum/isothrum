@@ -35,6 +35,12 @@ impl Running<'_> {
         }
         let emitter = Emitter::silent(self.name.as_str(), self.runner.config.clock.as_ref());
         let _turn = self.runner.read_turn(&self.name).await;
+        // An operation that began while this read waited its turn holds the run now.
+        if self.runner.op_of(&self.name).is_some() {
+            let now = self.runner.store.record(&self.name)?.map_or(RunState::Absent, |r| r.state);
+            let held = self.runner.store.db().read(|tx| tx.run(&self.name))?;
+            return Ok(as_last_read(now, held.as_ref(), &[]));
+        }
         let (seen, derived, screens, native) = self
             .with_cx(opts, &emitter, self.runner.config.processes.as_ref(), async |cx: &ToolCx<'_>| {
                 let (seen, derived) = self.driver.observe(cx).await?;
