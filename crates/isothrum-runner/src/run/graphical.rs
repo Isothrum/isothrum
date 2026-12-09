@@ -16,9 +16,10 @@ use crate::status::MachineState;
 /// answer.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
-/// How old the run's last read may be for opening a machine in its hypervisor's own app on it:
-/// an app polls the status it shows the button from, and a fresh read waits its turn behind
-/// those, a minute or more each on ESXi.
+/// How old the run's last read may be for reaching a machine's screen, or opening it in its
+/// hypervisor's own app, on it: an app polls the status it shows the button from, and a fresh
+/// read waits its turn behind those, a minute or more each on ESXi. A screen on the loopback is
+/// still checked to answer; a server's is asked of the server, which refuses a VM that stopped.
 const RECENT_READ: Duration = Duration::from_secs(300);
 
 impl Running<'_> {
@@ -47,7 +48,8 @@ impl Running<'_> {
     /// tunnel, and so does a `down` of the run. A console the hypervisor says
     /// listens anywhere but the loopback is refused, and so is one on the loopback that doesn't
     /// answer. `opts` gives what the tools get (a Proxmox server's address and credentials, as
-    /// its provider reads them). Emits nothing and never locks the run; while an operation holds
+    /// its provider reads them). A machine the run read running in the last few minutes isn't read
+    /// again. Emits nothing and never locks the run; while an operation holds
     /// it, the hypervisor is asked all the same.
     ///
     /// # Errors
@@ -62,7 +64,7 @@ impl Running<'_> {
     pub async fn graphical_console(&self, machine: &str, opts: &RunOptions) -> Result<Console> {
         let mut console = self
             .query(opts, async |cx: &ToolCx<'_>| {
-                self.running_now(cx, machine, None).await?;
+                self.running_now(cx, machine, Some(RECENT_READ)).await?;
                 self.driver.reach_graphical(cx, machine).await
             })
             .await?;
@@ -91,10 +93,9 @@ impl Running<'_> {
     /// ([`crate::Status::native`] names the app): a program and its arguments, a macOS app and
     /// what it opens, or an `https` URL, best first, each argument checked; the embedder runs the
     /// first this computer has, never through a shell. Reads as [`Running::graphical_console`]
-    /// does, but takes a machine the run read running in the last few minutes as running without
-    /// reading it again (what opens it is the same either way, and the app it opens says when it
-    /// stopped since), and runs nothing but a read (Parallels' `prlctl`, UTM's `utmctl`,
-    /// libvirt's `virsh`).
+    /// does (what opens it is the same either way, and the app it opens says when it stopped
+    /// since), and runs nothing but a read (Parallels' `prlctl`, UTM's `utmctl`, libvirt's
+    /// `virsh`).
     ///
     /// # Errors
     ///

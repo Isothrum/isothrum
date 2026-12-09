@@ -103,8 +103,12 @@ run's own `known_hosts` the first time the run meets it, and checked strictly af
 (`StrictHostKeyChecking=yes`, never `accept-new`); the pins go with the run's `down`. The tunnel is
 open as long as the embedder holds the `Console`, and recorded in the run's tool ledger, so a
 `down` from any process, or the next operation after a crash, ends it. Proxmox's console goes through its API's
-websocket, with a ticket per session the embedder connects with. The passwords a `Console` holds
-(the runner's for VMware, Proxmox's ticket, a Windows account's from a sensitive output) are
+websocket, with a ticket per session the embedder connects with; an ESXi VM's too (the host's
+`webmks` ticket, in the websocket's URL), the host's password sent only once its certificate is
+verified, by the system's trust store or by the SHA-256 fingerprint the run pins
+(`ESXI_TLS_FINGERPRINT`), and its API session logged out once the ticket is had. The passwords a `Console` holds
+(the runner's for VMware, Proxmox's ticket, ESXi's websocket URL, a Windows account's from a
+sensitive output) are
 `SecretValue`s, never printed (`isothrum screen` prints one only with `--show-password`).
 libvirt's, QEMU's and VirtualBox's consoles take no password: any program of a user of this
 computer can reach them while the VM runs, as it can a forwarded port.

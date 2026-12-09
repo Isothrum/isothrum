@@ -106,6 +106,7 @@ mod console;
 mod downloads;
 mod encoding;
 mod error;
+mod esxi;
 mod events;
 #[cfg(any(test, feature = "fake"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "fake")))]
@@ -145,7 +146,7 @@ pub use encoding::{every_name, from_wire_name, percent_encoded, wire_name};
 pub use error::{DETAIL_VERSION, Detail, DownloadKind, Error, ErrorCode, ErrorDetail, ErrorReport, PortHolder, ProviderNeed, Result, TimedOut};
 pub use events::{Event, EventKind, EventLog, Events, OperationPhase, ResultData, ShownOutput, StepState, Stream, SweepFailure, WarningCode, events_schema};
 pub use future::BoxFuture;
-pub use graphical::{Console, ConsoleOffer, ConsoleProtocol, Endpoint, NativeApp, NativeConsole, NativeNeed, NativeOpen, ProxmoxVnc, Tunnel};
+pub use graphical::{Console, ConsoleOffer, ConsoleProtocol, Endpoint, EsxiWebMks, NativeApp, NativeConsole, NativeNeed, NativeOpen, ProxmoxVnc, Tunnel};
 pub use name::RunName;
 #[cfg(any(test, feature = "fake"))]
 #[cfg_attr(docsrs, doc(cfg(feature = "fake")))]
