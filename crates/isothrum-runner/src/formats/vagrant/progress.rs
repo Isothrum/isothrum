@@ -3,8 +3,8 @@
 //! which machine a line is of (`==> dc01: Booting VM...`, `    dc01: Progress: 42%`): a machine's
 //! `up` begins at its first line that isn't of a box's download, its `provision` at its first
 //! provisioner (its `up` then done). Vagrant says nothing when a machine's provisioners end: its
-//! `provision` is done when the next machine begins after it (one machine at a time, as Isoloom's
-//! Vagrantfiles bring them up), else when the call ends. A failure that names its machine
+//! `provision` is done when the next machine begins after it (one machine at a time, as a
+//! Vagrantfile setting `VAGRANT_NO_PARALLEL` brings them up), else when the call ends. A failure that names its machine
 //! (`…while executing the action on the 'dc01' machine`) fails that machine's step.
 
 use std::collections::BTreeSet;
@@ -195,7 +195,7 @@ Bringing machine 'ws01' up with 'virtualbox' provider...
         );
     }
 
-    /// Regression: adding a machine to a lab that runs re-ran its other machines' provisioners
+    /// Regression: adding a machine to a run that is up re-ran its other machines' provisioners
     /// first, and each stayed "being set up" until the new machine's long upload ended the call.
     #[test]
     fn one_machine_at_a_time_each_is_provisioned_once_the_next_begins() {
@@ -205,7 +205,7 @@ Bringing machine 'ws01' up with 'virtualbox' provider...
 ==> web: The VM is already powered_on.
 ==> web: Running provisioner: ready (shell)...
     web: Running: script: ready
-==> attackbox: Uploading: 96%";
+==> new: Uploading: 96%";
         assert_eq!(
             watched(up, true),
             [
@@ -217,8 +217,8 @@ Bringing machine 'ws01' up with 'virtualbox' provider...
                 "up:web done",
                 "provision:web started",
                 "provision:web done",
-                "up:attackbox started",
-                "up:attackbox done",
+                "up:new started",
+                "up:new done",
             ]
         );
     }
