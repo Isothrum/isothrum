@@ -15,6 +15,12 @@ const BOX: &str = "bento/debian-12";
 const BOX_ARCH: &str = "amd64";
 /// The secret the Vagrantfile reads the host's password from (the plugin's `env:` form).
 const PASSWORD: &str = "ESXI_PASSWORD";
+/// The run variables the runner reads the host, its user and its certificate's fingerprint from.
+const HOST: &str = "ESXI_HOSTNAME";
+const USERNAME: &str = "ESXI_USERNAME";
+const PIN: &str = "ESXI_TLS_FINGERPRINT";
+/// The run variable the runner names the datastore in.
+const DATASTORE: &str = "ESXI_DATASTORE";
 /// The VM's machine name in the run (Vagrant's default).
 const MACHINE: &str = "default";
 
@@ -30,8 +36,12 @@ pub struct Esxi {
     pub username: String,
     /// Their password.
     pub password: SecretValue,
-    /// The datastore the VM is uploaded to (the plugin's pick when none).
+    /// The datastore the VM is uploaded to (when none, the host's roomiest for VMs' disks, as its
+    /// API lists them, else the plugin's pick).
     pub datastore: Option<String>,
+    /// The SHA-256 fingerprint of its self-signed certificate, by which its API is trusted (by
+    /// the system's trust store when none): the API is asked for its datastores.
+    pub tls_fingerprint: Option<String>,
     /// The port group the VM's card goes on (`VM Network` when none).
     pub network: Option<String>,
     /// Vagrant's box store, where the size and architecture of a box already downloaded are read
@@ -49,6 +59,7 @@ impl Esxi {
             username: username.into(),
             password,
             datastore: None,
+            tls_fingerprint: None,
             network: None,
             boxes: None,
         }
@@ -74,8 +85,10 @@ impl Esxi {
             "    v.guest_numvcpus = 1".to_owned(),
             "    v.guest_memsize = 512".to_owned(),
         ];
-        if let Some(datastore) = &self.datastore {
-            provider.push(format!("    v.esxi_disk_store = {}", ruby(datastore)));
+        match &self.datastore {
+            Some(datastore) => provider.push(format!("    v.esxi_disk_store = {}", ruby(datastore))),
+            // The runner names the host's roomiest when the run doesn't.
+            None => provider.push(format!("    v.esxi_disk_store = ENV['{DATASTORE}'] if ENV['{DATASTORE}']")),
         }
         if let Some(network) = &self.network {
             provider.push(format!("    v.esxi_virtual_network = [{}]", ruby(network)));
@@ -95,11 +108,21 @@ impl Esxi {
         ("Vagrantfile", text)
     }
 
-    /// The run's options: the `vmware_esxi` provider, the password as its secret.
+    /// The run's options: the `vmware_esxi` provider, the password as its secret, and the host,
+    /// its user and its certificate's fingerprint, by which the runner asks its API for the
+    /// datastore when none is given.
     pub(super) fn options(&self) -> RunOptions {
         let mut secrets = Secrets::new();
         secrets.insert(PASSWORD, self.password.clone());
-        RunOptions::new().with_provider(Provider::VmwareEsxi).with_secrets(secrets)
+        let mut options = RunOptions::new()
+            .with_provider(Provider::VmwareEsxi)
+            .with_secrets(secrets)
+            .with_env(HOST, self.host.as_str())
+            .with_env(USERNAME, self.username.as_str());
+        if let Some(pin) = &self.tls_fingerprint {
+            options = options.with_env(PIN, pin.as_str());
+        }
+        options
     }
 }
 

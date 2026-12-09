@@ -142,6 +142,67 @@ async fn up_runs_on_the_provider_asked_with_the_dotfile_in_the_state_folder_and_
     assert_eq!(file, VAGRANTFILE, "the Vagrantfile is never rewritten");
 }
 
+const ESXI: Option<Provider> = Some(Provider::VmwareEsxi);
+
+/// `cx` on ESXi, with host `host`'s user, password, certificate pin, and `more`.
+fn esxi_cx<'a>(f: &'a Fixture, fake: &'a FakeProcesses, host: &str, more: &[(&str, &str)]) -> ToolCx<'a> {
+    let mut cx = cx(f, fake, ESXI);
+    let pin = crate::testing::https::fingerprint().to_string();
+    for (k, v) in [
+        ("ESXI_HOSTNAME", host),
+        ("ESXI_USERNAME", "root"),
+        ("ESXI_PASSWORD", "pw"),
+        ("ESXI_TLS_FINGERPRINT", pin.as_str()),
+    ]
+    .into_iter()
+    .chain(more.iter().copied())
+    {
+        cx.env.push((k.to_owned(), v.to_owned()));
+    }
+    cx
+}
+
+#[tokio::test]
+async fn an_esxi_up_naming_no_datastore_gets_the_hosts_roomiest() {
+    let server = crate::testing::https::Server::start_with_headers(crate::esxi::fake::host).await.unwrap();
+    let f = Fixture::new();
+    let fake = FakeProcesses::script()
+        .expect_times("vagrant up --provider vmware_esxi", 1, Reply::ok(""))
+        .build();
+    Vagrant
+        .up(&esxi_cx(&f, &fake, server.endpoint.trim_start_matches("https://"), &[]))
+        .await
+        .expect("up");
+    let [up] = fake.made("vagrant up").try_into().expect("one up");
+    assert_eq!(up.env("ESXI_DATASTORE"), Some("fast"));
+}
+
+#[tokio::test]
+async fn an_esxi_up_keeps_the_datastore_the_run_names_and_asks_the_host_nothing() {
+    let server = crate::testing::https::Server::start_with_headers(crate::esxi::fake::host).await.unwrap();
+    let f = Fixture::new();
+    let fake = FakeProcesses::script()
+        .expect_times("vagrant up --provider vmware_esxi", 1, Reply::ok(""))
+        .build();
+    let cx = esxi_cx(&f, &fake, server.endpoint.trim_start_matches("https://"), &[("ESXI_DATASTORE", "ssd")]);
+    Vagrant.up(&cx).await.expect("up");
+    let [up] = fake.made("vagrant up").try_into().expect("one up");
+    assert_eq!(up.env("ESXI_DATASTORE"), Some("ssd"));
+    assert!(server.requests().is_empty(), "the host wasn't asked");
+}
+
+#[tokio::test]
+async fn an_esxi_host_that_cant_say_leaves_the_pick_to_the_plugin() {
+    let f = Fixture::new();
+    let fake = FakeProcesses::script()
+        .expect_times("vagrant up --provider vmware_esxi", 1, Reply::ok(""))
+        .build();
+    // Nothing answers there.
+    Vagrant.up(&esxi_cx(&f, &fake, "127.0.0.1:9", &[])).await.expect("up");
+    let [up] = fake.made("vagrant up").try_into().expect("one up");
+    assert_eq!(up.env("ESXI_DATASTORE"), None);
+}
+
 #[tokio::test]
 async fn a_run_with_no_provider_is_refused_before_any_call() {
     let f = Fixture::new();

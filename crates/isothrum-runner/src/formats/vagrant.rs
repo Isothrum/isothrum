@@ -19,6 +19,8 @@
 //! | reapply | `up <added>`, `destroy -f <removed>`, `provision <changed>` |
 //! | graphical, native console | the hypervisor, by the VM's recorded id ([`screen`]) |
 //!
+//! On ESXi, a run that names no datastore gets the host's roomiest for VMs' disks in each `up`
+//! ([`datastore`]): the plugin's own pick may be the host's system volume.
 //! The preamble: a record of the run on another provider than the one asked is destroyed and the
 //! dotfile reset (`up` would refuse "a machine with a different provider"); a VirtualBox VM whose
 //! saved state was cut off (`aborted-saved`) has it discarded. Recovery: an `up` refused because
@@ -30,6 +32,7 @@
 mod booting;
 mod busy;
 mod clear;
+mod datastore;
 mod dotfile;
 mod failures;
 mod fetched;
@@ -135,10 +138,12 @@ impl Vagrant {
             watch.see(line);
             (cx.sink)(stream, line);
         };
-        let call = &Call {
+        let mut asked = Call {
             sink: &sink,
             ..call(cx, UP_LIMIT)
         };
+        asked.env.extend(datastore::picked(cx).await);
+        let call = &asked;
         let up = booting::until_it_answers(cx, step, move || {
             passing::once_more(cx, step, move || {
                 retrying(cx.warn, step, rerun, PATIENCE, move || vagrant::up(call, provider, provision, machines))

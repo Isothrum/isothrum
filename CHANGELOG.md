@@ -97,6 +97,17 @@ Terraform), usable on any project of those formats.
 
 ### Fixed
 
+- **An ESXi run that names no datastore no longer uploads to the host's system volume.**
+  vagrant-vmware-esxi picks, when `esxi_disk_store` is unset, the volume `esxcli` lists with the
+  most room, which can be `OSDATA` (VMFS-L, the host's own), where the OVF Tool fails with
+  "Invalid target datastore specified". Each `vagrant up` on ESXi whose run gives no
+  `ESXI_DATASTORE` now asks the host's API for its datastores (signed in as the screen is, the
+  certificate checked the same way) and gives the roomiest the host reaches on a file system for
+  VMs' disks (VMFS, NFS, vSAN, vVols) as `ESXI_DATASTORE`; when the host can't say, the plugin
+  picks as before. The server test (`selftest::server::Esxi`) gets the same pick: its Vagrantfile
+  reads `ESXI_DATASTORE` when no datastore is given, and `Esxi::tls_fingerprint` pins the host's
+  self-signed certificate for it.
+
 - **Opening a VM in its hypervisor's own app no longer waits minutes on ESXi.** `screen --app`
   (`native_console`) read the run again before answering, in line behind the status reads an app
   polls, a minute or more each on ESXi. A machine the run read running in the last five minutes
