@@ -138,6 +138,13 @@ Terraform), usable on any project of those formats.
   an ask still running then cut short, and `StartFailed::NoAnswer`'s `waited` is the time
   waited. `docker::START_TRIES` is deprecated: the wait may ask fewer times.
 
+### Security
+
+- **serde_json 1.0.157.** 1.0.154 had three advisories (RUSTSEC-2026-0649, -0650 and -0659):
+  a `RawValue` read from a map holding more than one JSON value, a nesting limit a `RawValue`
+  went around, and undefined behaviour reading a map with `bool` keys. The lockfile and the
+  binaries take the fixed release.
+
 ## [5.0.0] — 2026-12-05
 
 ### Changed

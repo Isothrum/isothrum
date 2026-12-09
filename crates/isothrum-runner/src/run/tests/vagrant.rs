@@ -157,14 +157,20 @@ fn esxi(call: &Call) -> Reply {
     }
 }
 
-#[tokio::test]
-async fn an_esxi_status_gets_the_secrets_given_and_a_refused_sign_in_is_server_auth_failed() {
+/// A Vagrant stack on the ESXi model, and options giving its run the host's password.
+fn an_esxi_stack_given_its_password() -> (Arc<FakeProcesses>, tempfile::TempDir, std::path::PathBuf, Runner, RunOptions) {
     let fake = Arc::new(FakeProcesses::model(esxi));
-    let (_root, project, runner) = a_vagrant_stack_on(&fake);
-    let run = runner.open(&project, None).expect("opened");
+    let (root, project, runner) = a_vagrant_stack_on(&fake);
     let mut secrets = crate::Secrets::new();
     secrets.insert("ESXI_PASSWORD", crate::SecretValue::new("right"));
     let given = RunOptions::new().with_provider(crate::Provider::VmwareEsxi).with_secrets(secrets);
+    (fake, root, project, runner, given)
+}
+
+#[tokio::test]
+async fn an_esxi_status_gets_the_secrets_given_and_a_refused_sign_in_is_server_auth_failed() {
+    let (fake, _root, project, runner, given) = an_esxi_stack_given_its_password();
+    let run = runner.open(&project, None).expect("opened");
 
     let status = run.status_with(&given).await.expect("the host takes the password given");
     assert_eq!(status.state, RunState::Parked);
@@ -187,12 +193,8 @@ async fn an_esxi_status_gets_the_secrets_given_and_a_refused_sign_in_is_server_a
 /// at the plugin's "Unable to read environment variable: `ESXI_PASSWORD`".
 #[tokio::test]
 async fn an_esxi_shell_gets_the_secrets_given() {
-    let fake = Arc::new(FakeProcesses::model(esxi));
-    let (_root, project, runner) = a_vagrant_stack_on(&fake);
+    let (_fake, _root, project, runner, given) = an_esxi_stack_given_its_password();
     let run = runner.open(&project, None).expect("opened");
-    let mut secrets = crate::Secrets::new();
-    secrets.insert("ESXI_PASSWORD", crate::SecretValue::new("right"));
-    let given = RunOptions::new().with_provider(crate::Provider::VmwareEsxi).with_secrets(secrets);
 
     let shell = run.console_command_with("web", None, &given).await.expect("a shell");
     assert_eq!(shell.program, "vagrant");
