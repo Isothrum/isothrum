@@ -9,6 +9,8 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.0.0] — 2026-12-09
+
 ### Changed
 
 - **The crates' Rust API is no longer covered by the version's promise.** A change to it alone
