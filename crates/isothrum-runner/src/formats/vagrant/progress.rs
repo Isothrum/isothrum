@@ -2,8 +2,10 @@
 //! box), then each machine's `up` and `provision`, the machine as the step's label. Vagrant says
 //! which machine a line is of (`==> dc01: Booting VM...`, `    dc01: Progress: 42%`): a machine's
 //! `up` begins at its first line that isn't of a box's download, its `provision` at its first
-//! provisioner (its `up` then done). A failure that names its machine (`…while executing the
-//! action on the 'dc01' machine`) fails that machine's step.
+//! provisioner (its `up` then done). Vagrant says nothing when a machine's provisioners end: its
+//! `provision` is done when the next machine begins after it (one machine at a time, as a
+//! Vagrantfile setting `VAGRANT_NO_PARALLEL` brings them up), else when the call ends. A failure that names its machine
+//! (`…while executing the action on the 'dc01' machine`) fails that machine's step.
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
@@ -59,10 +61,18 @@ impl Boxes {
     }
 }
 
+/// The machines a call's lines said so far, and those being provisioned now.
+#[derive(Default)]
+struct Machines {
+    seen: BTreeSet<String>,
+    provisioning: BTreeSet<String>,
+}
+
 /// The steps a Vagrant call's lines say, said to `steps`.
 pub(super) struct Watch<'s, 'a> {
     steps: &'s Steps<'a>,
     boxes: Mutex<Boxes>,
+    machines: Mutex<Machines>,
 }
 
 impl<'s, 'a> Watch<'s, 'a> {
@@ -71,6 +81,7 @@ impl<'s, 'a> Watch<'s, 'a> {
         Watch {
             steps,
             boxes: Mutex::new(Boxes::default()),
+            machines: Mutex::new(Machines::default()),
         }
     }
 
@@ -90,10 +101,19 @@ impl<'s, 'a> Watch<'s, 'a> {
             self.box_moved(&of);
             return;
         }
+        let mut machines = self.machines.lock().unwrap_or_else(PoisonError::into_inner);
+        if machines.seen.insert(machine.to_owned()) {
+            // A machine begun after another's provisioners ran: that one is through. Machines
+            // brought up at once all begin before any is provisioned, so none is closed early.
+            for done in std::mem::take(&mut machines.provisioning) {
+                self.steps.done(Phase::Provision, Some(&done));
+            }
+        }
         if said.starts_with("Running provisioner:") {
             self.steps.done(Phase::Up, Some(machine));
             self.steps.start(Phase::Provision, Some(machine));
-        } else if !self.steps.is_open(Phase::Provision, Some(machine)) {
+            machines.provisioning.insert(machine.to_owned());
+        } else if !self.steps.is_open(Phase::Provision, Some(machine)) && !machines.provisioning.contains(machine) {
             self.steps.start(Phase::Up, Some(machine));
         }
     }
@@ -171,6 +191,34 @@ Bringing machine 'ws01' up with 'virtualbox' provider...
                 // What is still open ends with the call, in the order it started.
                 "up:ws01 done",
                 "provision:dc01 done",
+            ]
+        );
+    }
+
+    /// Regression: adding a machine to a run that is up re-ran its other machines' provisioners
+    /// first, and each stayed "being set up" until the new machine's long upload ended the call.
+    #[test]
+    fn one_machine_at_a_time_each_is_provisioned_once_the_next_begins() {
+        let up = "==> database: The VM is already powered_on.
+==> database: Running provisioner: ready (shell)...
+    database: Running: script: ready
+==> web: The VM is already powered_on.
+==> web: Running provisioner: ready (shell)...
+    web: Running: script: ready
+==> new: Uploading: 96%";
+        assert_eq!(
+            watched(up, true),
+            [
+                "up:database started",
+                "up:database done",
+                "provision:database started",
+                "provision:database done",
+                "up:web started",
+                "up:web done",
+                "provision:web started",
+                "provision:web done",
+                "up:new started",
+                "up:new done",
             ]
         );
     }

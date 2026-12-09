@@ -103,6 +103,10 @@ Terraform), usable on any project of those formats.
 
 ### Fixed
 
+- Vagrant: a machine's `provision` step is done once the next machine begins after it, not when
+  the whole `up` ends. Adding a machine to a running run re-runs the others' provisioners first,
+  and each stayed in progress until the new machine was up, a long upload on ESXi.
+
 - **An operation no longer runs into its own runner's status read.** A read already asking
   Vagrant when an operation began went on beside it: on ESXi, where each Vagrant call takes
   seconds, an update adding a machine met the read's lock once it had announced provisioning,
