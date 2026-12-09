@@ -103,6 +103,13 @@ Terraform), usable on any project of those formats.
 
 ### Fixed
 
+- **An operation no longer runs into its own runner's status read.** A read already asking
+  Vagrant when an operation began went on beside it: on ESXi, where each Vagrant call takes
+  seconds, an update adding a machine met the read's lock once it had announced provisioning,
+  which isn't made again, and failed with "another process holds the machine's lock". An
+  operation now waits for a read of its runner already under way before it acts, and a status or
+  screen read that waited behind it reads the run as last read, asking nothing.
+
 - **Opening a VM in its hypervisor's own app no longer waits minutes on ESXi.** `screen --app`
   (`native_console`) read the run again before answering, in line behind the status reads an app
   polls, a minute or more each on ESXi. A machine the run read running in the last five minutes

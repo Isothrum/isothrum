@@ -133,6 +133,10 @@ impl Running<'_> {
         }
         let seen = {
             let _turn = self.runner.read_turn(&self.name).await;
+            // An operation that began while this read waited its turn holds the run now.
+            if self.runner.op_of(&self.name).is_some() {
+                return Ok(());
+            }
             self.driver.observe(cx).await?.0
         };
         let refused = seen.machines.iter().any(|m| m.state == MachineState::Busy);
