@@ -11,13 +11,7 @@ all-features = true
 unmaintained = "all"
 unsound = "all"
 yanked = "warn"
-ignore = [
-  # unsafe-libyaml (under serde_yaml_ng, Isoloom's YAML crate and the compiler's) is archived
-  # upstream: an "unmaintained" notice, with no known vulnerability. Isoloom's deny.toml
-  # (https://github.com/isoloom/isoloom/blob/main/deny.toml) ignores it for the same reason; drop
-  # this once the YAML parsing moves to a maintained crate.
-  { id = "RUSTSEC-2024-0449", reason = "unmaintained only (no vulnerability); used through serde_yaml_ng until the YAML crate is replaced" },
-]
+ignore = []
 
 [licenses]
 # Licences compatible with Apache-2.0, the workspace's: a new one is a decision, made by adding it
