@@ -31,7 +31,7 @@ regex = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync", "net"] }
-process-wrap = { version = "10", default-features = false, features = ["tokio1", "process-group"] }
+process-wrap = { version = "11", default-features = false, features = ["tokio1", "process-group"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 # Signals to a process group a killed operation left running (`process/ledger.rs`), safely.
 nix = { version = "0.32", default-features = false, features = ["signal", "term"] }
