@@ -42,7 +42,7 @@ impl ProcessRunner for Recorded {
 fn every_use(cx: &Context) -> Vec<Uses> {
     let mut all = vec![Uses::new(Format::Compose), Uses::new(Format::Vagrant), Uses::new(Format::Terraform)];
     all.extend(PROVIDERS.into_iter().filter(|p| providers::applicable(*p, &cx.host)).map(Uses::vagrant));
-    all.extend([Target::Proxmox, Target::Esxi].map(Uses::terraform));
+    all.extend([Target::Proxmox, Target::Esxi, Target::XcpNg].map(Uses::terraform));
     for cloud in [Cloud::Aws, Cloud::Azure, Cloud::Gcp, Cloud::Digitalocean] {
         all.push(Uses::terraform(Target::Cloud { cloud }));
     }

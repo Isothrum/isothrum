@@ -78,12 +78,14 @@ const WINDOWS_TYPES: [&str; 1] = ["azurerm_windows_virtual_machine"];
 const GUEST_OS: [&str; 3] = ["guestos", "guest_id", "qemu_os"];
 
 /// The attributes a VM's provider writes its address in, best first: Telmate/proxmox's, ESXi's
-/// and Linode's, vSphere's, Hetzner's and DigitalOcean's, the clouds' public ones (AWS, OCI,
-/// Scaleway, Azure, Vultr, `OpenStack`), then the private ones and Telmate's SSH host.
-const ADDRESSES: [&str; 11] = [
+/// and Linode's, vSphere's, `XenServer`'s (XCP-ng's, what its guest agent reports), Hetzner's and
+/// DigitalOcean's, the clouds' public ones (AWS, OCI, Scaleway, Azure, Vultr, `OpenStack`), then
+/// the private ones and Telmate's SSH host.
+const ADDRESSES: [&str; 12] = [
     "default_ipv4_address",
     "ip_address",
     "default_ip_address",
+    "default_ip",
     "ipv4_address",
     "public_ip",
     "public_ip_address",

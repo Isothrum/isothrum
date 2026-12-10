@@ -9,6 +9,17 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Added
+
+- **XCP-ng hosts.** `place::xcpng` signs in to an XCP-ng host's API (XAPI's JSON-RPC) with a
+  user's password, over HTTPS whose self-signed certificate is pinned first, as a Proxmox VE
+  server's is: no password goes out before the pin. It reads what a placement needs: the host
+  (product, CPUs, memory), its storage repositories that hold disks and its networks with a
+  physical interface. Its check says when the storage repository or the uplink network named
+  isn't there, or can't serve (an ISO library, a private network), listing those the host has.
+  `--target xcp-ng` (`requirements::Target::XcpNg`) needs nothing but Terraform. A module's
+  `xenserver_vm` is one of its machines, at its `default_ip`.
+
 ## [6.0.0] — 2026-12-09
 
 ### Changed

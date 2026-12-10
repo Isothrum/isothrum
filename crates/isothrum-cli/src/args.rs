@@ -188,19 +188,20 @@ pub(crate) struct CheckArgs {
     #[arg(long, value_name = "PROVIDER", value_parser = wire_parser::<Provider>())]
     pub(crate) provider: Option<Provider>,
     /// Where a Terraform module makes its machines: a cloud (`aws`, `azure`, `gcp`,
-    /// `digitalocean`, `linode`, `oci`), `proxmox` or `esxi`.
+    /// `digitalocean`, `linode`, `oci`), `proxmox`, `esxi` or `xcp-ng`.
     #[arg(long, value_name = "TARGET", value_parser = target_parser())]
     pub(crate) target: Option<isothrum_machine::requirements::Target>,
 }
 
-/// A Terraform target by its name: a cloud as the runner names it, `proxmox` or `esxi`.
+/// A Terraform target by its name: a cloud as the runner names it, `proxmox`, `esxi` or `xcp-ng`.
 fn target_parser() -> impl TypedValueParser<Value = isothrum_machine::requirements::Target> {
     use isothrum_machine::requirements::Target;
     let mut names = every_name::<isothrum_runner::Cloud>();
-    names.extend(["proxmox".to_owned(), "esxi".to_owned()]);
+    names.extend(["proxmox".to_owned(), "esxi".to_owned(), "xcp-ng".to_owned()]);
     PossibleValuesParser::new(names).try_map(|name| match name.as_str() {
         "proxmox" => Ok(Target::Proxmox),
         "esxi" => Ok(Target::Esxi),
+        "xcp-ng" => Ok(Target::XcpNg),
         cloud => from_wire_name::<isothrum_runner::Cloud>(cloud)
             .map(|cloud| Target::Cloud { cloud })
             .ok_or("not a target the runner names"),

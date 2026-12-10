@@ -1,7 +1,9 @@
 //! The servers a computer places machines on, checked before anything is placed there: whether
 //! the server answers at all ([`reach`], a TCP connection and how long it took), and what it
 //! answers as: a Proxmox VE API that accepts a sign-in and has the nodes, storages and bridges a
-//! placement needs ([`proxmox`]), an ESXi host's SSH ([`esxi`]).
+//! placement needs ([`proxmox`]), an ESXi host's SSH ([`esxi`]), an XCP-ng host's API (XAPI) that
+//! accepts a sign-in and has the storage repository and uplink network a placement needs
+//! ([`xcpng`]).
 //!
 //! Each finding is typed; how it is put to a user, and what they are told to fix, is the caller's.
 
@@ -13,6 +15,7 @@ use tokio::net::TcpStream;
 pub mod esxi;
 pub mod proxmox;
 pub mod ssh;
+pub mod xcpng;
 
 /// How long a server may take to accept a connection, or to answer once connected.
 pub const REACH_TIMEOUT: Duration = Duration::from_secs(6);

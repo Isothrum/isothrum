@@ -121,6 +121,11 @@ fn a_terraform_run_needs_terraform_and_its_targets_cli_or_the_ovf_tool() {
     }
     assert_eq!(Uses::terraform(Target::Proxmox).requirements(), [tool(Dependency::Terraform)]);
     assert_eq!(
+        Uses::terraform(Target::XcpNg).requirements(),
+        [tool(Dependency::Terraform)],
+        "Terraform's own SSH runs the host's steps"
+    );
+    assert_eq!(
         Uses::terraform(Target::Esxi).requirements(),
         [tool(Dependency::Terraform), Requirement::Ovftool]
     );

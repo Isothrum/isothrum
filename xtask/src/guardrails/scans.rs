@@ -44,7 +44,7 @@ const ADAPTERS: [(&str, &str); 5] = [
 ];
 
 /// Files that parse JSON that is no tool's output.
-const NOT_TOOL_OUTPUT: [(&str, &str); 12] = [
+const NOT_TOOL_OUTPUT: [(&str, &str); 13] = [
     (
         "crates/isothrum-runner/src/formats/terraform/required.rs",
         "a Terraform module's own `*.tfvars.json` files, read for the names they set",
@@ -60,6 +60,10 @@ const NOT_TOOL_OUTPUT: [(&str, &str); 12] = [
     (
         "crates/isothrum-machine/src/place/proxmox/api.rs",
         "Proxmox VE's API answers, read by isothrum-machine's own HTTPS client: no tool's output",
+    ),
+    (
+        "crates/isothrum-machine/src/place/xcpng/api.rs",
+        "an XCP-ng host's API (XAPI) answers, read by isothrum-machine's own HTTPS client: no tool's output",
     ),
     ("crates/isothrum-runner/src/store.rs", "the home's own files, which the runner wrote"),
     ("crates/isothrum-runner/src/store/db.rs", "the store's own rows, which the runner wrote"),
