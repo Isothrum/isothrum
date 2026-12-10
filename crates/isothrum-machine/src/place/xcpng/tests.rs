@@ -177,7 +177,7 @@ fn each_wrong_name_is_a_finding_listing_what_there_is() {
 }
 
 #[test]
-fn a_repositorys_free_space_is_never_negative() {
+fn the_free_space_of_a_repository_is_never_negative() {
     let sr: Sr = serde_json::from_value(json!({"physical_size": -1, "physical_utilisation": -1})).unwrap();
     assert_eq!(sr.free(), 0);
     let full: Sr = serde_json::from_value(json!({"physical_size": 10, "physical_utilisation": 12})).unwrap();
