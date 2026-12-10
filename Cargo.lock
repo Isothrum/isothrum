@@ -812,6 +812,7 @@ dependencies = [
 name = "isothrum-machine"
 version = "6.0.0"
 dependencies = [
+ "base64",
  "isothrum-runner",
  "isothrum-test-support",
  "proptest",

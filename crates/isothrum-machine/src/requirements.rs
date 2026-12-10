@@ -54,6 +54,9 @@ pub enum Target {
     Proxmox,
     /// An ESXi host, its VMs uploaded with VMware's OVF Tool.
     Esxi,
+    /// An XCP-ng host, through its API (XAPI) and its control domain's SSH: nothing but
+    /// Terraform, whose own SSH runs the host's steps.
+    XcpNg,
 }
 
 /// What a run will use: its project's format, the hypervisor a Vagrant project runs on, the
@@ -165,7 +168,7 @@ impl Uses {
                         needed.extend(tools.map(|dependency| Requirement::Tool { dependency }));
                     }
                     Some(Target::Esxi) => needed.push(Requirement::Ovftool),
-                    Some(Target::Proxmox) | None => {}
+                    Some(Target::Proxmox | Target::XcpNg) | None => {}
                 }
             }
             // A format added to the runner needs nothing known here yet.

@@ -9,6 +9,22 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Added
+
+- **XCP-ng hosts.** `place::xcpng` signs in to an XCP-ng host's API (XAPI's JSON-RPC) with a
+  user's password, over HTTPS whose self-signed certificate is pinned first, as a Proxmox VE
+  server's is: no password goes out before the pin. It reads what a placement needs: the host
+  (product, CPUs, memory), its storage repositories that hold disks and its networks with a
+  physical interface. Its check says when the storage repository or the uplink network named
+  isn't there, or can't serve (an ISO library, a private network), listing those the host has.
+  `--target xcp-ng` (`requirements::Target::XcpNg`) needs nothing but Terraform. A module's
+  `xenserver_vm` is one of its machines, at its `default_ip`.
+- **A pinned certificate as PEM.** `place::pinned_pem` reads the certificate a server offers, as
+  `place::certificate` does (nothing sent), and gives it as PEM only when it is the one pinned:
+  the CA file for a client that can't take a fingerprint (Terraform's XenServer provider), so it
+  trusts that certificate alone. `tls::Tls::presented` is the certificate a pinned configuration
+  was last offered.
+
 ## [6.0.0] — 2026-12-09
 
 ### Changed

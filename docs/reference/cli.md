@@ -268,7 +268,7 @@ isothrum check [OPTIONS] [PATH]
 - `<PATH>`: The project's folder (a file in it names its folder) Default: `.`.
 - `--format <FORMAT>`: The project's format, when its folder holds the files of several. One of `compose`, `vagrant`, `terraform`.
 - `--provider <PROVIDER>`: The Vagrant provider a Vagrant project runs on. One of `virtualbox`, `vmware_desktop`, `hyperv`, `parallels`, `libvirt`, `qemu`, `utm`, `vmware_esxi`.
-- `--target <TARGET>`: Where a Terraform module makes its machines: a cloud (`aws`, `azure`, `gcp`, `digitalocean`, `linode`, `oci`), `proxmox` or `esxi`. One of `aws`, `azure`, `gcp`, `digitalocean`, `linode`, `oci`, `proxmox`, `esxi`.
+- `--target <TARGET>`: Where a Terraform module makes its machines: a cloud (`aws`, `azure`, `gcp`, `digitalocean`, `linode`, `oci`), `proxmox`, `esxi` or `xcp-ng`. One of `aws`, `azure`, `gcp`, `digitalocean`, `linode`, `oci`, `proxmox`, `esxi`, `xcp-ng`.
 
 ## `isothrum completions`
 
