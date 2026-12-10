@@ -179,7 +179,11 @@ impl Tls {
 
     /// An HTTP client whose connections this configuration checks, each request's wait (its
     /// connection's too) bounded by `limit`.
-    pub(crate) fn http_client(&self, limit: std::time::Duration) -> Result<reqwest::Client, String> {
+    ///
+    /// # Errors
+    ///
+    /// The client can't be built: why, on one line.
+    pub fn http_client(&self, limit: std::time::Duration) -> Result<reqwest::Client, String> {
         reqwest::Client::builder()
             .tls_backend_preconfigured(self.config().clone())
             .connect_timeout(limit)
@@ -263,7 +267,8 @@ impl ServerCertVerifier for PinVerifier {
 }
 
 /// An error with its causes, on one line.
-pub(crate) fn chain(e: &dyn std::error::Error) -> String {
+#[must_use]
+pub fn chain(e: &dyn std::error::Error) -> String {
     std::iter::successors(Some(e), |e| e.source())
         .map(ToString::to_string)
         .collect::<Vec<_>>()

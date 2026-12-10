@@ -16,8 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use self::api::{ApiError, Host, HostMetrics, Network, Records, Sr};
-use super::host_for_url;
-use super::proxmox::chain;
+use super::{body, host_for_url};
 
 pub mod api;
 pub mod check;
@@ -87,6 +86,8 @@ pub enum CallError {
     Other(String),
 }
 
+from_no_body!(CallError);
+
 /// A signed-in session on a host's API.
 pub struct Session {
     http: reqwest::Client,
@@ -142,14 +143,7 @@ async fn post(http: &reqwest::Client, tls: &Tls, url: &str, method: &str, params
         .body(request(method, params).to_string())
         .send()
         .await;
-    let res = match sent {
-        Ok(res) => res,
-        Err(e) => return Err(tls.refused().map_or_else(|| CallError::Other(chain(&e)), CallError::Certificate)),
-    };
-    if !res.status().is_success() {
-        return Err(CallError::Status(res.status().as_u16()));
-    }
-    res.text().await.map_err(|e| CallError::Other(chain(&e)))
+    Ok(body(tls, sent).await?)
 }
 
 /// Signs in to `server`'s API as `user` with `password`, its certificate trusted as `trust` says.
@@ -160,12 +154,7 @@ async fn post(http: &reqwest::Client, tls: &Tls, url: &str, method: &str, params
 /// ([`SignInError::Certificate`]), or anything else ([`SignInError::Failed`]).
 pub async fn sign_in(server: &Server, user: &str, password: &str, trust: Trust) -> Result<Session, SignInError> {
     let tls = Tls::new(trust).map_err(|e| SignInError::Failed(e.to_string()))?;
-    let http = reqwest::Client::builder()
-        .tls_backend_preconfigured(tls.config().clone())
-        .connect_timeout(REQUEST_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| SignInError::Failed(format!("no HTTP client: {}", chain(&e))))?;
+    let http = tls.http_client(REQUEST_TIMEOUT).map_err(SignInError::Failed)?;
     let url = server.api_url();
     let params = [json!(user), json!(password), json!("1.0"), json!("isothrum")];
     let body = match post(&http, &tls, &url, "session.login_with_password", &params).await {

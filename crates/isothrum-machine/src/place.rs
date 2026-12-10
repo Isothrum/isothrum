@@ -9,8 +9,24 @@
 
 use std::time::{Duration, Instant};
 
-use isothrum_runner::tls::{Fingerprint, Refusal, Tls, Trust};
+use isothrum_runner::tls::{Fingerprint, Refusal, Tls, Trust, chain};
 use tokio::net::TcpStream;
+
+/// `From<NoBody>` for a module's call error, whose `Status`, `Certificate` and `Other` cases
+/// are [`NoBody`]'s.
+macro_rules! from_no_body {
+    ($error:ident) => {
+        impl From<super::NoBody> for $error {
+            fn from(no: super::NoBody) -> $error {
+                match no {
+                    super::NoBody::Status(status) => $error::Status(status),
+                    super::NoBody::Certificate(refusal) => $error::Certificate(refusal),
+                    super::NoBody::Other(why) => $error::Other(why),
+                }
+            }
+        }
+    };
+}
 
 pub mod esxi;
 pub mod proxmox;
@@ -155,17 +171,62 @@ async fn offered(host: &str, port: u16, limit: Duration) -> Result<(Fingerprint,
         why,
     };
     let tls = Tls::new(Trust::Pinned(None)).map_err(|e| unread(e.to_string()))?;
-    let http = reqwest::Client::builder()
-        .tls_backend_preconfigured(tls.config().clone())
-        .connect_timeout(limit)
-        .timeout(limit)
-        .build()
-        .map_err(|e| unread(proxmox::chain(&e)))?;
+    let http = tls.http_client(limit).map_err(unread)?;
     let answer = http.get(format!("https://{}:{port}/", host_for_url(host))).send().await;
     match (tls.refused(), tls.presented(), answer) {
         (Some(Refusal::Unconfirmed { presented } | Refusal::Changed { presented, .. }), Some(der), _) => Ok((presented, der)),
-        (_, _, Err(e)) => Err(unread(proxmox::chain(&e))),
+        (_, _, Err(e)) => Err(unread(chain(&e))),
         (_, _, Ok(_)) => Err(unread("no certificate was offered".to_owned())),
+    }
+}
+
+/// Why an HTTPS call to a host's API brought no body back.
+pub(crate) enum NoBody {
+    /// The answer's HTTP status, not a success.
+    Status(u16),
+    /// The certificate the client's TLS refused.
+    Certificate(Refusal),
+    /// Anything else, on one line.
+    Other(String),
+}
+
+/// The body of `sent`'s answer, a success, over `tls`: else its status, the certificate `tls`
+/// refused, or why there is none.
+pub(crate) async fn body(tls: &Tls, sent: reqwest::Result<reqwest::Response>) -> Result<String, NoBody> {
+    let res = match sent {
+        Ok(res) => res,
+        Err(e) => return Err(tls.refused().map_or_else(|| NoBody::Other(chain(&e)), NoBody::Certificate)),
+    };
+    if !res.status().is_success() {
+        return Err(NoBody::Status(res.status().as_u16()));
+    }
+    res.text().await.map_err(|e| NoBody::Other(chain(&e)))
+}
+
+/// What a self-signed server's sign-ins are refused for before its certificate is pinned.
+#[cfg(test)]
+pub(crate) mod pinning {
+    use isothrum_runner::fake_https;
+    use isothrum_runner::tls::{Fingerprint, Refusal};
+
+    /// A certificate that isn't the fake server's.
+    pub(crate) fn other() -> Fingerprint {
+        Fingerprint::parse(&"AB".repeat(32)).unwrap()
+    }
+
+    /// The refusal of a sign-in trusting no certificate yet: the fake server's is unconfirmed.
+    pub(crate) fn unconfirmed() -> Refusal {
+        Refusal::Unconfirmed {
+            presented: fake_https::fingerprint(),
+        }
+    }
+
+    /// The refusal of a sign-in pinned to [`other`]: the fake server's certificate changed.
+    pub(crate) fn changed() -> Refusal {
+        Refusal::Changed {
+            pinned: other(),
+            presented: fake_https::fingerprint(),
+        }
     }
 }
 
