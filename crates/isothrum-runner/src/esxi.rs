@@ -13,7 +13,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::secrets::SecretValue;
-use crate::tls::{Refusal, Tls, Trust};
+use crate::tls::{Refusal, Tls, Trust, chain};
 
 /// How long one request may take, connecting included.
 const REQUEST_LIMIT: Duration = Duration::from_secs(25);
@@ -116,12 +116,7 @@ impl Api {
     /// A session signed in as `user` with `password`.
     async fn sign_in(&self, user: &str, password: &SecretValue) -> Result<Session<'_>, Failure> {
         let tls = Tls::new(self.trust).map_err(|e| Failure::Other(e.to_string()))?;
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls.config().clone())
-            .connect_timeout(REQUEST_LIMIT)
-            .timeout(REQUEST_LIMIT)
-            .build()
-            .map_err(|e| Failure::Other(format!("no HTTP client: {}", chain(&e))))?;
+        let http = tls.http_client(REQUEST_LIMIT).map_err(Failure::Other)?;
         let client = Client { api: self, http, tls };
         let login = format!(
             r#"<Login xmlns="urn:vim25"><_this type="SessionManager">ha-sessionmgr</_this><userName>{}</userName><password>{}</password></Login>"#,
@@ -362,27 +357,37 @@ fn unescaped(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// An error with its causes, on one line.
-fn chain(e: &dyn std::error::Error) -> String {
-    std::iter::successors(Some(e), |e| e.source())
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(": ")
-}
-
 /// A host answering as ESXi's API does, for other modules' tests.
 #[cfg(test)]
 pub(crate) mod fake {
-    /// The answer of a host with datastores `datastore1` (VMFS, 30 GiB free), `big-nfs` (NFS,
-    /// 90 GiB free, out of reach) and `fast` (VMFS, 60 GiB free), signed in to as `root`.
-    pub(crate) fn host(r: &crate::testing::https::Request) -> (u16, Vec<(String, String)>, String) {
-        let ok = |body: &str| format!("<soapenv:Envelope><soapenv:Body>{body}</soapenv:Body></soapenv:Envelope>");
+    pub(crate) use crate::testing::https::Request;
+
+    /// A fake host's answer: its status, its headers and its body.
+    pub(crate) type Answer = (u16, Vec<(String, String)>, String);
+
+    /// `body` in a SOAP envelope.
+    pub(crate) fn ok(body: &str) -> String {
+        format!("<soapenv:Envelope><soapenv:Body>{body}</soapenv:Body></soapenv:Envelope>")
+    }
+
+    /// The answer to a sign-in whose body holds `login` (its session cookie), none to another
+    /// request, which must then carry that cookie.
+    pub(crate) fn sign_in(r: &Request, login: &str) -> Option<Answer> {
         if r.body.contains("<Login ") {
-            assert!(r.body.contains("<userName>root</userName>"), "{}", r.body);
+            assert!(r.body.contains(login), "{}", r.body);
             let cookie = ("Set-Cookie".to_owned(), "vmware_soap_session=\"s1\"; Path=/; HttpOnly".to_owned());
-            return (200, vec![cookie], ok("<LoginResponse><returnval><key>k</key></returnval></LoginResponse>"));
+            return Some((200, vec![cookie], ok("<LoginResponse><returnval><key>k</key></returnval></LoginResponse>")));
         }
         assert_eq!(r.header("cookie"), Some("vmware_soap_session=\"s1\""), "signed in");
+        None
+    }
+
+    /// The answer of a host with datastores `datastore1` (VMFS, 30 GiB free), `big-nfs` (NFS,
+    /// 90 GiB free, out of reach) and `fast` (VMFS, 60 GiB free), signed in to as `root`.
+    pub(crate) fn host(r: &Request) -> Answer {
+        if let Some(answer) = sign_in(r, "<userName>root</userName>") {
+            return answer;
+        }
         if r.body.contains("<obj type=\"HostSystem\">ha-host</obj>") {
             let refs = ["datastore-1", "datastore-2", "datastore-3"]
                 .map(|d| format!(r#"<ManagedObjectReference type="Datastore" xsi:type="ManagedObjectReference">{d}</ManagedObjectReference>"#))
@@ -426,14 +431,10 @@ mod tests {
     use crate::tls::Fingerprint;
 
     /// The host's answer to `request`: a session cookie for a sign-in, a ticket for the VM asked.
-    fn host(r: &crate::testing::https::Request) -> (u16, Vec<(String, String)>, String) {
-        let ok = |body: &str| format!("<soapenv:Envelope><soapenv:Body>{body}</soapenv:Body></soapenv:Envelope>");
-        if r.body.contains("<Login ") {
-            assert!(r.body.contains("<userName>root</userName><password>p&amp;&lt;ss</password>"), "{}", r.body);
-            let cookie = ("Set-Cookie".to_owned(), "vmware_soap_session=\"s1\"; Path=/; HttpOnly".to_owned());
-            return (200, vec![cookie], ok("<LoginResponse><returnval><key>k</key></returnval></LoginResponse>"));
+    fn host(r: &fake::Request) -> fake::Answer {
+        if let Some(answer) = fake::sign_in(r, "<userName>root</userName><password>p&amp;&lt;ss</password>") {
+            return answer;
         }
-        assert_eq!(r.header("cookie"), Some("vmware_soap_session=\"s1\""), "signed in");
         if r.body.contains("<AcquireTicket ") {
             assert!(
                 r.body.contains(r#"<_this type="VirtualMachine">15</_this><ticketType>webmks</ticketType>"#),
@@ -441,10 +442,10 @@ mod tests {
                 r.body
             );
             let ticket = "<AcquireTicketResponse><returnval><ticket>abc&amp;1</ticket><cfgFile>x</cfgFile><host>esxi</host><port>443</port></returnval></AcquireTicketResponse>";
-            return (200, Vec::new(), ok(ticket));
+            return (200, Vec::new(), fake::ok(ticket));
         }
         assert!(r.body.contains("<Logout "), "{}", r.body);
-        (200, Vec::new(), ok("<LogoutResponse/>"))
+        (200, Vec::new(), fake::ok("<LogoutResponse/>"))
     }
 
     #[tokio::test]

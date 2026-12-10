@@ -176,6 +176,17 @@ impl Tls {
         })
     }
 
+    /// An HTTP client whose connections this configuration checks, each request's wait (its
+    /// connection's too) bounded by `limit`.
+    pub(crate) fn http_client(&self, limit: std::time::Duration) -> Result<reqwest::Client, String> {
+        reqwest::Client::builder()
+            .tls_backend_preconfigured(self.config().clone())
+            .connect_timeout(limit)
+            .timeout(limit)
+            .build()
+            .map_err(|e| format!("no HTTP client: {}", chain(&e)))
+    }
+
     /// The `rustls` client configuration.
     #[must_use]
     pub fn config(&self) -> &ClientConfig {
@@ -240,6 +251,14 @@ impl ServerCertVerifier for PinVerifier {
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.algorithms.supported_schemes()
     }
+}
+
+/// An error with its causes, on one line.
+pub(crate) fn chain(e: &dyn std::error::Error) -> String {
+    std::iter::successors(Some(e), |e| e.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 #[cfg(test)]
