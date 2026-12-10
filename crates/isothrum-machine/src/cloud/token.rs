@@ -4,9 +4,7 @@
 
 use std::time::Duration;
 
-use isothrum_runner::tls::{Tls, Trust};
-
-use crate::place::proxmox::chain;
+use isothrum_runner::tls::{Tls, Trust, chain};
 
 /// How long the provider may take to answer.
 pub const TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -64,12 +62,7 @@ pub mod linode {
 /// that signs in.
 async fn account(url: &str, token: &str, trust: Trust) -> Result<(), TokenError> {
     let tls = Tls::new(trust).map_err(|e| TokenError::Unreachable(e.to_string()))?;
-    let http = reqwest::Client::builder()
-        .tls_backend_preconfigured(tls.config().clone())
-        .connect_timeout(TOKEN_TIMEOUT)
-        .timeout(TOKEN_TIMEOUT)
-        .build()
-        .map_err(|e| TokenError::Unreachable(chain(&e)))?;
+    let http = tls.http_client(TOKEN_TIMEOUT).map_err(TokenError::Unreachable)?;
     let answer = http.get(url).bearer_auth(token).send().await.map_err(|e| TokenError::Unreachable(chain(&e)))?;
     match answer.status().as_u16() {
         200..=299 => Ok(()),

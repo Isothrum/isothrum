@@ -1,10 +1,11 @@
 use isothrum_runner::fake_https::{self as https, Request};
-use isothrum_runner::tls::{Fingerprint, Refusal, Trust};
+use isothrum_runner::tls::Trust;
 use serde_json::{Value, json};
 
 use super::api::{Network, Sr};
 use super::check::{Finding, Needs, findings};
 use super::*;
+use crate::place::pinning;
 
 /// The fake host's root password.
 const PASSWORD: &str = "pw";
@@ -61,15 +62,10 @@ fn the_api_url_brackets_an_ipv6_host() {
 async fn a_self_signed_host_gets_no_password_until_its_certificate_is_pinned() {
     let https = https::Server::start(xapi).await.unwrap();
     let server = Server::new("127.0.0.1", port(&https));
-    match sign_in(&server, DEFAULT_USER, PASSWORD, Trust::Pinned(None)).await {
-        Err(SignInError::Certificate(Refusal::Unconfirmed { presented })) => assert_eq!(presented, https::fingerprint()),
-        other => panic!("{other:?}"),
-    }
-    let other = Fingerprint::parse(&"AB".repeat(32)).unwrap();
-    match sign_in(&server, DEFAULT_USER, PASSWORD, Trust::Pinned(Some(other))).await {
-        Err(SignInError::Certificate(Refusal::Changed { pinned, presented })) => assert_eq!((pinned, presented), (other, https::fingerprint())),
-        other => panic!("{other:?}"),
-    }
+    let unpinned = sign_in(&server, DEFAULT_USER, PASSWORD, Trust::Pinned(None)).await;
+    let changed = sign_in(&server, DEFAULT_USER, PASSWORD, Trust::Pinned(Some(pinning::other()))).await;
+    assert_eq!(unpinned.err(), Some(SignInError::Certificate(pinning::unconfirmed())));
+    assert_eq!(changed.err(), Some(SignInError::Certificate(pinning::changed())));
     assert_eq!(https.requests().len(), 0, "no password left before the certificate was pinned");
 
     let session = sign_in(&server, DEFAULT_USER, PASSWORD, Trust::Pinned(Some(https::fingerprint())))
