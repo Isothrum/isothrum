@@ -46,7 +46,9 @@ mod progress;
 mod protocols;
 mod providers;
 mod screen;
+mod up;
 use names::{checked_user, key_of, of_key, one, ours, own_address, verb_word};
+use up::up_provision;
 mod vmnet;
 
 use std::time::Duration;
@@ -106,14 +108,6 @@ fn dot(cx: &ToolCx<'_>) -> Dotfile {
     Dotfile::in_state(cx.state_dir)
 }
 
-/// How a start's `up` provisions: as Vagrant does by default on a run with no VM yet, and
-/// always (`--provision`) once one is recorded, made by a start that didn't end well (killed,
-/// its machine still booting, a provisioner failed). Vagrant marks a machine provisioned before
-/// its provisioners run, so its default would skip the set-up that start never finished.
-fn up_provision(cx: &ToolCx<'_>) -> Result<Provision> {
-    Ok(if dot(cx).recorded()?.is_empty() { Provision::Default } else { Provision::Yes })
-}
-
 /// The provider asked for, refused when there is none.
 fn asked(cx: &ToolCx<'_>) -> Result<Provider> {
     cx.provider.ok_or_else(|| Error::NoProvider {
@@ -122,41 +116,6 @@ fn asked(cx: &ToolCx<'_>) -> Result<Provider> {
 }
 
 impl Vagrant {
-    /// `up` of `machines` (all when empty) on the provider asked for, made again while another
-    /// process's lock refuses it and a second run is safe.
-    /// One a passing failure cut short is made once more ([`passing::once_more`]: an Apple event
-    /// on UTM, a host-only network VMware made but said it couldn't enable); one a machine still
-    /// booting failed is made again once it may answer ([`booting::until_it_answers`]).
-    /// The boxes it added are recorded, however it ended ([`fetched`]).
-    /// Its lines say its steps ([`progress`]), done once it went through. On VMware on Windows,
-    /// the private networks' host adapters are then given their address ([`vmnet`]).
-    async fn up_call(&self, cx: &ToolCx<'_>, step: &str, provision: Provision, machines: &[String]) -> std::result::Result<(), CliError<Failure>> {
-        let provider = cx.provider.map(Provider::id);
-        let rerun = if provision == Provision::Yes { Rerun::Repeats } else { Rerun::Converges };
-        let watch = progress::Watch::new(&cx.steps);
-        let sink = |stream: crate::events::Stream, line: &str| {
-            watch.see(line);
-            (cx.sink)(stream, line);
-        };
-        let mut asked = Call {
-            sink: &sink,
-            ..call(cx, UP_LIMIT)
-        };
-        asked.env.extend(datastore::picked(cx).await);
-        let call = &asked;
-        let up = booting::until_it_answers(cx, step, move || {
-            passing::once_more(cx, step, move || {
-                retrying(cx.warn, step, rerun, PATIENCE, move || vagrant::up(call, provider, provision, machines))
-            })
-        });
-        let done = fetched::recording(cx, up).await;
-        if done.is_ok() {
-            vmnet::address_host_adapters(cx, providers::this_host()).await;
-            cx.steps.end(true);
-        }
-        done
-    }
-
     /// `verb` on `machines` (all when empty), made again as [`Rerun`] allows.
     async fn act(&self, cx: &ToolCx<'_>, verb: Verb, machines: &[String], limit: Duration) -> std::result::Result<(), CliError<Failure>> {
         let rerun = match verb {
@@ -177,23 +136,6 @@ impl Vagrant {
         let call = read(cx, READ_LIMIT);
         let read = retrying(cx.warn, "status", Rerun::Read, STATUS_PATIENCE, || vagrant::status(&call)).await?;
         Ok(read.states)
-    }
-
-    /// `up` as asked, with one recovery: a name an earlier VM holds, or a record on another
-    /// provider, clears what the run made ([`Vagrant::clear`]) and starts once more.
-    async fn up_recovering(&self, cx: &ToolCx<'_>, step: &str, provision: Provision, machines: &[String]) -> Result<()> {
-        match self.up_call(cx, step, provision, machines).await {
-            Ok(()) => Ok(()),
-            Err(CliError::Failed {
-                failure: Failure::AlreadyExists | Failure::OtherProvider,
-                ..
-            }) => {
-                tracing::info!(run = %cx.run, "an earlier start's VM holds a name of the run: removing what the run made, then starting again");
-                self.clear(cx).await?;
-                self.up_call(cx, step, provision, machines).await.map_err(|e| vagrant_error(cx, step, e))
-            }
-            Err(e) => Err(vagrant_error(cx, step, e)),
-        }
     }
 }
 

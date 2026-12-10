@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::secrets::SecretValue;
-use crate::tls::{Refusal, Tls, Trust};
+use crate::tls::{Refusal, Tls, Trust, chain};
 
 /// How long one request may take, connecting included.
 const REQUEST_LIMIT: Duration = Duration::from_secs(25);
@@ -48,12 +48,7 @@ impl Api {
     /// A client for this server's requests.
     pub(crate) fn client(&self) -> Result<Client, Failure> {
         let tls = Tls::new(self.trust).map_err(|e| Failure::Other(e.to_string()))?;
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls.config().clone())
-            .connect_timeout(REQUEST_LIMIT)
-            .timeout(REQUEST_LIMIT)
-            .build()
-            .map_err(|e| Failure::Other(format!("no HTTP client: {}", chain(&e))))?;
+        let http = tls.http_client(REQUEST_LIMIT).map_err(Failure::Other)?;
         Ok(Client { api: self.clone(), http, tls })
     }
 }
@@ -336,14 +331,6 @@ fn data<T: DeserializeOwned>(status: u16, body: &str) -> Result<T, Failure> {
         Ok(None) => Err(Failure::Other("an answer with no data".to_owned())),
         Err(e) => Err(Failure::Other(format!("an answer that isn't the API's JSON: {e}"))),
     }
-}
-
-/// An error with its causes, on one line.
-fn chain(e: &dyn std::error::Error) -> String {
-    std::iter::successors(Some(e), |e| e.source())
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(": ")
 }
 
 #[cfg(test)]

@@ -162,32 +162,31 @@ fn esxi_cx<'a>(f: &'a Fixture, fake: &'a FakeProcesses, host: &str, more: &[(&st
     cx
 }
 
-#[tokio::test]
-async fn an_esxi_up_naming_no_datastore_gets_the_hosts_roomiest() {
+/// `vagrant up` against a host answering as `esxi::fake::host`, the run's environment `env`: the
+/// host, and the datastore the up was given.
+async fn esxi_up(env: &[(&str, &str)]) -> (crate::testing::https::Server, Option<String>) {
     let server = crate::testing::https::Server::start_with_headers(crate::esxi::fake::host).await.unwrap();
     let f = Fixture::new();
     let fake = FakeProcesses::script()
         .expect_times("vagrant up --provider vmware_esxi", 1, Reply::ok(""))
         .build();
-    Vagrant
-        .up(&esxi_cx(&f, &fake, server.endpoint.trim_start_matches("https://"), &[]))
-        .await
-        .expect("up");
+    let cx = esxi_cx(&f, &fake, server.endpoint.trim_start_matches("https://"), env);
+    Vagrant.up(&cx).await.expect("up");
     let [up] = fake.made("vagrant up").try_into().expect("one up");
-    assert_eq!(up.env("ESXI_DATASTORE"), Some("fast"));
+    let datastore = up.env("ESXI_DATASTORE").map(str::to_owned);
+    (server, datastore)
+}
+
+#[tokio::test]
+async fn an_esxi_up_naming_no_datastore_gets_the_hosts_roomiest() {
+    let (_server, datastore) = esxi_up(&[]).await;
+    assert_eq!(datastore.as_deref(), Some("fast"));
 }
 
 #[tokio::test]
 async fn an_esxi_up_keeps_the_datastore_the_run_names_and_asks_the_host_nothing() {
-    let server = crate::testing::https::Server::start_with_headers(crate::esxi::fake::host).await.unwrap();
-    let f = Fixture::new();
-    let fake = FakeProcesses::script()
-        .expect_times("vagrant up --provider vmware_esxi", 1, Reply::ok(""))
-        .build();
-    let cx = esxi_cx(&f, &fake, server.endpoint.trim_start_matches("https://"), &[("ESXI_DATASTORE", "ssd")]);
-    Vagrant.up(&cx).await.expect("up");
-    let [up] = fake.made("vagrant up").try_into().expect("one up");
-    assert_eq!(up.env("ESXI_DATASTORE"), Some("ssd"));
+    let (server, datastore) = esxi_up(&[("ESXI_DATASTORE", "ssd")]).await;
+    assert_eq!(datastore.as_deref(), Some("ssd"));
     assert!(server.requests().is_empty(), "the host wasn't asked");
 }
 
