@@ -11,11 +11,11 @@
 
 use std::time::Duration;
 
-use isothrum_runner::tls::{Refusal, Tls, Trust};
+use isothrum_runner::tls::{Refusal, Tls, Trust, chain};
 use serde::de::DeserializeOwned;
 
 use self::api::{Iface, Node, NodeStatus, Storage, Ticket};
-use super::host_for_url;
+use super::{body, host_for_url};
 
 pub mod api;
 pub mod bootstrap;
@@ -189,6 +189,8 @@ pub enum CallError {
     Other(String),
 }
 
+from_no_body!(CallError);
+
 /// A signed-in API client.
 pub struct Session {
     http: reqwest::Client,
@@ -215,12 +217,7 @@ impl std::fmt::Debug for Session {
 /// credential was sent), or the API couldn't be talked to.
 pub async fn sign_in(server: &Server, credentials: &Credentials, trust: Trust) -> Result<Session, SignInError> {
     let tls = Tls::new(trust).map_err(|e| SignInError::Failed(e.to_string()))?;
-    let http = reqwest::Client::builder()
-        .tls_backend_preconfigured(tls.config().clone())
-        .connect_timeout(REQUEST_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| SignInError::Failed(format!("no HTTP client: {}", chain(&e))))?;
+    let http = tls.http_client(REQUEST_TIMEOUT).map_err(SignInError::Failed)?;
     let base = server.api_url();
     match credentials {
         Credentials::Token { id, secret } => {
@@ -268,17 +265,6 @@ pub async fn sign_in(server: &Server, credentials: &Credentials, trust: Trust) -
     }
 }
 
-/// An error and its causes, on one line, each after a colon.
-pub(crate) fn chain(e: &dyn std::error::Error) -> String {
-    let mut line = e.to_string();
-    let mut cause = e.source();
-    while let Some(c) = cause {
-        line = format!("{line}: {c}");
-        cause = c.source();
-    }
-    line
-}
-
 /// A node's cores and memory, as it reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capacity {
@@ -311,14 +297,7 @@ impl Session {
     /// Not a success ([`CallError::Status`]), the certificate refused, or no answer.
     pub async fn get(&self, path: &str) -> Result<String, CallError> {
         let sent = self.http.get(format!("{}{path}", self.base)).header(self.auth.0, &self.auth.1).send().await;
-        let res = match sent {
-            Ok(res) => res,
-            Err(e) => return Err(self.tls.refused().map_or_else(|| CallError::Other(chain(&e)), CallError::Certificate)),
-        };
-        if !res.status().is_success() {
-            return Err(CallError::Status(res.status().as_u16()));
-        }
-        res.text().await.map_err(|e| CallError::Other(chain(&e)))
+        Ok(body(&self.tls, sent).await?)
     }
 
     /// GET `path` and read its `data` as `T` ([`api::data`]).

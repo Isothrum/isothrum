@@ -726,6 +726,11 @@ mod tests {
             Some("34.1.2.3")
         );
         assert_eq!(address(r#"{"ipv4_addresses":["10.2.0.9"]}"#).as_deref(), Some("10.2.0.9"));
+        assert_eq!(
+            address(r#"{"default_ip":"192.0.2.60","network_interface":[{"device":"0","network_uuid":"u"}]}"#).as_deref(),
+            Some("192.0.2.60"),
+            "XenServer's: its interfaces hold no address"
+        );
         assert_eq!(address(r#"{"network_interface":[{"device_index":0,"addresses":7}],"ip_address":"none"}"#), None);
     }
 

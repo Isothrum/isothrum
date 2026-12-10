@@ -10,7 +10,10 @@
 //!   `_STORAGE`, `_BRIDGE`); its node over SSH is the SSH server's settings;
 //! - an ESXi host: `ISOTHRUM_TEST_ESXI_HOST` (`_PORT`, default 22), its user (`_USER`, default
 //!   `root`) and password (`_PASSWORD`), and where machines go (`_DATASTORE`, `_NETWORK`: the
-//!   host's picks when unset).
+//!   host's picks when unset);
+//! - an XCP-ng host: `ISOTHRUM_TEST_XCPNG_HOST` (`_PORT`, default 443), its user (`_USER`,
+//!   default `root`) and password (`_PASSWORD`), and where machines go (`_SR`, default
+//!   `Local storage`; `_NETWORK`, the host's first network with a physical interface when unset).
 //!
 //! The server self-test (`selftest::server`) runs on the Proxmox VE server, reached through its
 //! node's SSH settings, with Terraform from this computer; and on the ESXi host, with Vagrant's
@@ -22,3 +25,4 @@ mod esxi;
 mod proxmox;
 mod selftest;
 mod ssh;
+mod xcpng;

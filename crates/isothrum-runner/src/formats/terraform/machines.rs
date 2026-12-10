@@ -15,7 +15,7 @@ use crate::status::MachineState;
 /// The providers' resource types that are a virtual machine: the clouds', the hypervisors' and
 /// the servers'. Anything else a module makes (networks, firewalls, keys, waits) is one of its
 /// resources, never a machine.
-const VM_TYPES: [&str; 18] = [
+const VM_TYPES: [&str; 19] = [
     "aws_instance",
     "azurerm_linux_virtual_machine",
     "azurerm_virtual_machine",
@@ -34,6 +34,7 @@ const VM_TYPES: [&str; 18] = [
     "vsphere_virtual_machine",
     "vultr_instance",
     "xenorchestra_vm",
+    "xenserver_vm",
 ];
 
 /// Whether a resource of type `kind` is a VM.
@@ -260,6 +261,8 @@ mod tests {
             ("esxi_guest", true),
             ("aws_instance", true),
             ("proxmox_virtual_environment_vm", true),
+            ("xenserver_vm", true),
+            ("xenserver_vdi", false),
             ("terraform_data", false),
             ("aws_security_group", false),
             ("esxi_vswitch", false),

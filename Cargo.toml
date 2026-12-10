@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/isothrum-runner", "crates/isothrum-machine", "crates/isothrum-cli", "crates/isothrum-client", "crates/isothrum-service", "crates/isothrum-test-support", "xtask"]
 
 [workspace.package]
-version = "6.0.0"
+version = "6.1.0"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -13,11 +13,12 @@ homepage = "https://www.isothrum.com"
 publish = false
 
 [workspace.dependencies]
-isothrum-runner = { path = "crates/isothrum-runner", version = "6.0.0" }
+isothrum-runner = { path = "crates/isothrum-runner", version = "6.1.0" }
 isothrum-test-support = { path = "crates/isothrum-test-support" }
-isothrum-client = { path = "crates/isothrum-client", version = "6.0.0" }
-isothrum-machine = { path = "crates/isothrum-machine", version = "6.0.0" }
-isothrum-service = { path = "crates/isothrum-service", version = "6.0.0" }
+isothrum-client = { path = "crates/isothrum-client", version = "6.1.0" }
+isothrum-machine = { path = "crates/isothrum-machine", version = "6.1.0" }
+isothrum-service = { path = "crates/isothrum-service", version = "6.1.0" }
+base64 = "0.23"
 indexmap = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
@@ -30,7 +31,7 @@ regex = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync", "net"] }
-process-wrap = { version = "10", default-features = false, features = ["tokio1", "process-group"] }
+process-wrap = { version = "11", default-features = false, features = ["tokio1", "process-group"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 # Signals to a process group a killed operation left running (`process/ledger.rs`), safely.
 nix = { version = "0.32", default-features = false, features = ["signal", "term"] }

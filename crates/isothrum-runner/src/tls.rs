@@ -6,7 +6,8 @@
 //!
 //! [`Tls::new`] gives the `rustls` configuration of either, and, for a pinned one, the certificate
 //! the server offered once it was refused ([`Tls::refused`]): what an embedder shows a user asked
-//! to confirm a certificate, or told it changed.
+//! to confirm a certificate, or told it changed. The certificate itself is kept too
+//! ([`Tls::presented`]), for a client that trusts a server by a CA file rather than a fingerprint.
 
 use std::fmt;
 use std::str::FromStr;
@@ -126,8 +127,8 @@ impl fmt::Display for Refusal {
 #[error("TLS couldn't be set up: {0}")]
 pub struct TlsSetupError(String);
 
-/// The certificate a pinned connection was last offered.
-type Seen = Arc<Mutex<Option<Fingerprint>>>;
+/// The certificate a pinned connection was last offered: its fingerprint and its DER bytes.
+type Seen = Arc<Mutex<Option<(Fingerprint, Vec<u8>)>>>;
 
 /// A client's TLS configuration for one server, trusted as [`Trust`] says, and, pinned, the
 /// certificate that server last offered.
@@ -178,7 +179,11 @@ impl Tls {
 
     /// An HTTP client whose connections this configuration checks, each request's wait (its
     /// connection's too) bounded by `limit`.
-    pub(crate) fn http_client(&self, limit: std::time::Duration) -> Result<reqwest::Client, String> {
+    ///
+    /// # Errors
+    ///
+    /// The client can't be built: why, on one line.
+    pub fn http_client(&self, limit: std::time::Duration) -> Result<reqwest::Client, String> {
         reqwest::Client::builder()
             .tls_backend_preconfigured(self.config().clone())
             .connect_timeout(limit)
@@ -200,12 +205,20 @@ impl Tls {
     pub fn refused(&self) -> Option<Refusal> {
         refusal(self.pin, self.seen.as_ref()?)
     }
+
+    /// The certificate (DER) a pinned configuration was last offered, accepted or not; none
+    /// before a handshake got that far, or for the system's trust store.
+    #[must_use]
+    pub fn presented(&self) -> Option<Vec<u8>> {
+        let seen = self.seen.as_ref()?.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.as_ref().map(|(_, der)| der.clone())
+    }
 }
 
 /// Why a verifier pinned to `pin` refused the certificate it last saw (`seen`); none when it saw
 /// none, or the pinned one.
 fn refusal(pin: Option<Fingerprint>, seen: &Seen) -> Option<Refusal> {
-    let presented = (*seen.lock().unwrap_or_else(PoisonError::into_inner))?;
+    let presented = seen.lock().unwrap_or_else(PoisonError::into_inner).as_ref()?.0;
     match pin {
         None => Some(Refusal::Unconfirmed { presented }),
         Some(pinned) if pinned != presented => Some(Refusal::Changed { pinned, presented }),
@@ -232,7 +245,7 @@ impl ServerCertVerifier for PinVerifier {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         let presented = Fingerprint::of(end_entity.as_ref());
-        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(presented);
+        *self.seen.lock().unwrap_or_else(PoisonError::into_inner) = Some((presented, end_entity.as_ref().to_vec()));
         if self.pin == Some(presented) {
             Ok(ServerCertVerified::assertion())
         } else {
@@ -254,7 +267,8 @@ impl ServerCertVerifier for PinVerifier {
 }
 
 /// An error with its causes, on one line.
-pub(crate) fn chain(e: &dyn std::error::Error) -> String {
+#[must_use]
+pub fn chain(e: &dyn std::error::Error) -> String {
     std::iter::successors(Some(e), |e| e.source())
         .map(ToString::to_string)
         .collect::<Vec<_>>()

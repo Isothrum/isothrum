@@ -23,6 +23,8 @@ workspace = true
 ts-rs = ["dep:ts-rs", "isothrum-runner/ts-rs"]
 
 [dependencies]
+# A pinned certificate written as PEM, for a client that takes a CA file (`place::pinned_pem`).
+base64.workspace = true
 isothrum-runner.workspace = true
 # A Proxmox VE server's API (`place/proxmox.rs`), its certificate trusted as the runner's `tls` says.
 reqwest.workspace = true
