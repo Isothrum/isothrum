@@ -9,6 +9,8 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.1.0] — 2026-12-10
+
 ### Added
 
 - **XCP-ng hosts.** `place::xcpng` signs in to an XCP-ng host's API (XAPI's JSON-RPC) with a
@@ -24,6 +26,10 @@ Terraform), usable on any project of those formats.
   the CA file for a client that can't take a fingerprint (Terraform's XenServer provider), so it
   trusts that certificate alone. `tls::Tls::presented` is the certificate a pinned configuration
   was last offered.
+- **`tls::Tls::http_client`**: an HTTP client whose connections a `Tls` checks, each request's
+  wait bounded; and `tls::chain`, an error with its causes on one line. The runner's and the
+  machine crate's HTTPS clients (ESXi, Proxmox VE, XCP-ng, a cloud token's check) are built
+  with it.
 
 ## [6.0.0] — 2026-12-09
 
