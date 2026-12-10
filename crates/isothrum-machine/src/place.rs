@@ -101,6 +101,54 @@ pub enum NoCertificate {
 ///
 /// No handshake got as far as the certificate within `limit`.
 pub async fn certificate(host: &str, port: u16, limit: Duration) -> Result<Fingerprint, NoCertificate> {
+    offered(host, port, limit).await.map(|(fingerprint, _)| fingerprint)
+}
+
+/// Why a pinned certificate couldn't be had as PEM.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NoPinnedCertificate {
+    /// It couldn't be read.
+    #[error(transparent)]
+    Unread(#[from] NoCertificate),
+    /// The server offers another certificate than the one pinned.
+    #[error("{0}")]
+    Refused(Refusal),
+}
+
+/// The certificate `host` offers on `port`, as PEM, when it is the one pinned for it (`pin`):
+/// what a client that trusts a server by a CA file rather than a fingerprint is given, so it
+/// trusts that certificate alone (a self-signed certificate is its own authority, and its names
+/// are still checked). Read as [`certificate`] reads it: nothing is sent to the server.
+///
+/// # Errors
+///
+/// It couldn't be read ([`NoPinnedCertificate::Unread`]), or it isn't the pinned one
+/// ([`NoPinnedCertificate::Refused`]).
+pub async fn pinned_pem(host: &str, port: u16, pin: Fingerprint, limit: Duration) -> Result<String, NoPinnedCertificate> {
+    let (presented, der) = offered(host, port, limit).await?;
+    if presented != pin {
+        return Err(NoPinnedCertificate::Refused(Refusal::Changed { pinned: pin, presented }));
+    }
+    Ok(pem(&der))
+}
+
+/// The certificate `der` as PEM: its base64, 64 characters a line, between the markers.
+fn pem(der: &[u8]) -> String {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
+    for line in encoded.as_bytes().chunks(64) {
+        out.push_str(&String::from_utf8_lossy(line));
+        out.push('\n');
+    }
+    out.push_str("-----END CERTIFICATE-----\n");
+    out
+}
+
+/// The certificate `host` offers on `port`: its fingerprint and DER, from a handshake refused
+/// before any request.
+async fn offered(host: &str, port: u16, limit: Duration) -> Result<(Fingerprint, Vec<u8>), NoCertificate> {
     let unread = |why: String| NoCertificate::Unread {
         host: host.to_owned(),
         port,
@@ -114,10 +162,10 @@ pub async fn certificate(host: &str, port: u16, limit: Duration) -> Result<Finge
         .build()
         .map_err(|e| unread(proxmox::chain(&e)))?;
     let answer = http.get(format!("https://{}:{port}/", host_for_url(host))).send().await;
-    match (tls.refused(), answer) {
-        (Some(Refusal::Unconfirmed { presented } | Refusal::Changed { presented, .. }), _) => Ok(presented),
-        (None, Err(e)) => Err(unread(proxmox::chain(&e))),
-        (None, Ok(_)) => Err(unread("no certificate was offered".to_owned())),
+    match (tls.refused(), tls.presented(), answer) {
+        (Some(Refusal::Unconfirmed { presented } | Refusal::Changed { presented, .. }), Some(der), _) => Ok((presented, der)),
+        (_, _, Err(e)) => Err(unread(proxmox::chain(&e))),
+        (_, _, Ok(_)) => Err(unread("no certificate was offered".to_owned())),
     }
 }
 

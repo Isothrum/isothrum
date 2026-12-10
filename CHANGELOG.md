@@ -19,6 +19,11 @@ Terraform), usable on any project of those formats.
   isn't there, or can't serve (an ISO library, a private network), listing those the host has.
   `--target xcp-ng` (`requirements::Target::XcpNg`) needs nothing but Terraform. A module's
   `xenserver_vm` is one of its machines, at its `default_ip`.
+- **A pinned certificate as PEM.** `place::pinned_pem` reads the certificate a server offers, as
+  `place::certificate` does (nothing sent), and gives it as PEM only when it is the one pinned:
+  the CA file for a client that can't take a fingerprint (Terraform's XenServer provider), so it
+  trusts that certificate alone. `tls::Tls::presented` is the certificate a pinned configuration
+  was last offered.
 
 ## [6.0.0] — 2026-12-09
 

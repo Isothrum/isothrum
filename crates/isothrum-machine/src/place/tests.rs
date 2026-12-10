@@ -4,7 +4,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
 use super::esxi::{self, Ssh};
-use super::{NoCertificate, Unreachable, certificate, reach};
+use super::{NoCertificate, NoPinnedCertificate, Unreachable, certificate, pinned_pem, reach};
 
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -49,4 +49,33 @@ async fn a_servers_certificate_is_read_without_a_request_and_no_server_says_why(
     assert!(server.requests().is_empty(), "nothing sent");
     let none = certificate("127.0.0.1", 1, Duration::from_secs(5)).await.unwrap_err();
     assert!(matches!(&none, NoCertificate::Unread { port: 1, .. }), "{none:?}");
+}
+
+#[tokio::test]
+async fn a_pinned_certificate_is_had_as_pem_only_while_the_server_offers_it() {
+    use base64::Engine as _;
+    use isothrum_runner::fake_https::{self as https, Request};
+    use isothrum_runner::tls::{Fingerprint, Refusal};
+    let server = https::Server::start(|_: &Request| (200, "{}".to_owned())).await.unwrap();
+    let port: u16 = server.endpoint.rsplit(':').next().unwrap().parse().unwrap();
+    let pem = pinned_pem("127.0.0.1", port, https::fingerprint(), LIMIT).await.unwrap();
+    let lines: Vec<&str> = pem.lines().collect();
+    assert_eq!(
+        (lines.first(), lines.last()),
+        (Some(&"-----BEGIN CERTIFICATE-----"), Some(&"-----END CERTIFICATE-----"))
+    );
+    assert!(lines.iter().all(|l| l.len() <= 64), "{pem}");
+    let der = base64::engine::general_purpose::STANDARD.decode(lines[1..lines.len() - 1].concat()).unwrap();
+    assert_eq!(Fingerprint::of(&der), https::fingerprint(), "the certificate the server offers");
+    let other = Fingerprint::parse(&"AB".repeat(32)).unwrap();
+    assert_eq!(
+        pinned_pem("127.0.0.1", port, other, LIMIT).await,
+        Err(NoPinnedCertificate::Refused(Refusal::Changed {
+            pinned: other,
+            presented: https::fingerprint()
+        }))
+    );
+    assert!(server.requests().is_empty(), "nothing sent");
+    let none = pinned_pem("127.0.0.1", 1, other, LIMIT).await.unwrap_err();
+    assert!(matches!(&none, NoPinnedCertificate::Unread(NoCertificate::Unread { port: 1, .. })), "{none:?}");
 }

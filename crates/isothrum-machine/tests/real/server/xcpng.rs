@@ -1,5 +1,6 @@
 //! An XCP-ng host's API as a caller sets one up: its certificate read and pinned (the right pin
-//! accepted, a wrong one refused before anything is sent), signed in to by password, a wrong
+//! accepted, a wrong one refused before anything is sent, the pinned one had as PEM for
+//! Terraform's provider), signed in to by password, a wrong
 //! password refused, and its placement and checks read. The test makes nothing on the host.
 
 use std::time::Duration;
@@ -30,6 +31,10 @@ async fn the_hosts_certificate_is_pinned_and_its_placement_read() {
     let server = Server::new(host, port);
 
     let pin = place::certificate(&server.host, server.port, HANDSHAKE).await.expect("its certificate");
+    let pem = place::pinned_pem(&server.host, server.port, pin, HANDSHAKE)
+        .await
+        .expect("the pinned certificate as PEM");
+    assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"), "{pem}");
     let wrong = Fingerprint::parse(&"00".repeat(32)).expect("a fingerprint");
     let refused = sign_in(&server, &user, &password, Trust::Pinned(Some(wrong)))
         .await
