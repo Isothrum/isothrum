@@ -99,6 +99,10 @@ impl Running<'_> {
         tracing::Span::current().record("operation", id.0);
         emitter.journal_as(id);
         let _flight = self.runner.enter(&self.name, op, id);
+        // A read of this process already asking the tool (a status, a screen's) ends before the
+        // operation acts: a Vagrant read holds the machines' index lock, and an action that meets
+        // it once it acted isn't made again. Reads after it see the operation and ask nothing.
+        drop(self.runner.read_turn(&self.name).await);
         let ended = crate::process::ledger::end_orphans(&self.state_dir().join(crate::process::ledger::DIR)).await;
         if !ended.is_empty() {
             tracing::warn!(?ended, "ended the tools a killed operation on the run left running");

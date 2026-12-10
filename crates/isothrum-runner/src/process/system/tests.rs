@@ -105,6 +105,46 @@ async fn stdin_comes_from_a_file_and_env_and_cwd_are_the_specs() {
     assert_eq!(lines, [(Stream::Stdout, format!("hello from {name}"))]);
 }
 
+/// What `job` printed, each line with its stream; it must succeed.
+#[cfg(unix)]
+async fn said_by(job: &ProcessSpec) -> Vec<(crate::events::Stream, String)> {
+    let mut lines = Vec::new();
+    let exit = SystemProcesses::default()
+        .run(job, &mut |s: crate::events::Stream, l: &str| lines.push((s, l.to_owned())))
+        .await
+        .unwrap();
+    assert!(exit.success(), "{lines:?}");
+    lines
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_held_stdin_stays_open_until_the_tool_exits_and_the_null_device_ends_at_once() {
+    use crate::events::Stream;
+    // A reader of its input started in the background: still reading a second later when the
+    // input is held, done when it is the null device.
+    let script = "exec 3<&0; cat <&3 >/dev/null & sleep 1; if kill -0 $! 2>/dev/null; then echo held; kill $!; else echo ended; fi";
+    for (held, said) in [(true, "held"), (false, "ended")] {
+        let mut job = spec("sh", &["-c", script]);
+        job.held_stdin = held;
+        let lines = said_by(&job).await;
+        assert_eq!(lines, [(Stream::Stdout, said.to_owned())], "held_stdin: {held}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_terminal_input_is_a_terminal_typed_into_and_kept_open_until_the_tool_exits() {
+    // It reads the line typed, then finds its input still open a second later: its reader
+    // started in the background still reading.
+    let script = "test -t 0 && echo terminal; read -r line; echo \"read: $line\"; exec 3<&0; cat <&3 >/dev/null & sleep 1; if kill -0 $! 2>/dev/null; then echo open; kill $!; else echo ended; fi";
+    let mut job = spec("sh", &["-c", script]);
+    job.terminal_input = Some("it's typed \"as is\"\n".to_owned());
+    let lines = said_by(&job).await;
+    let said: Vec<&str> = lines.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(said, ["terminal", "read: it's typed \"as is\"", "open"]);
+}
+
 /// Regression: `winget`, an app execution alias (a 0-byte placeholder in `WindowsApps`), couldn't
 /// start at all: Windows refuses to create one in a job, "Access is denied", and every winget
 /// install step failed unstarted. It now starts, in its job. Skipped where winget isn't installed.

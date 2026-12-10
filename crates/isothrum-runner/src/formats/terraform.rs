@@ -37,6 +37,10 @@
 
 mod adopt;
 mod console;
+mod container_apps;
+mod ecs;
+mod exec_session;
+mod headroom;
 mod jump;
 mod machines;
 mod required;
@@ -298,6 +302,8 @@ impl FormatDriver for Terraform {
         let module = Module::of(cx);
         cx.steps.start(Phase::Init, None);
         let state = module.init().await?;
+        // Before Terraform makes any VM: a Proxmox VE node without the memory for them is said.
+        headroom::check(&module, state, "up").await?;
         cx.steps.done(Phase::Init, None);
         cx.steps.start(Phase::Apply, None);
         jump::through(&module, async |m| {
@@ -328,8 +334,8 @@ impl FormatDriver for Terraform {
         self.up(cx).await
     }
 
-    /// The VMs the module's files declare, made or not: those of the state a plan keeps, and
-    /// those it would make.
+    /// The machines (VMs and container services) the module's files declare, made or not: those
+    /// of the state a plan keeps, and those it would make.
     async fn machines(&self, cx: &ToolCx<'_>) -> Result<Vec<String>> {
         let module = Module::of(cx);
         let state = module.init().await?;
@@ -340,12 +346,12 @@ impl FormatDriver for Terraform {
         let mut names: Vec<String> = held
             .managed
             .iter()
-            .filter(|r| machines::is_vm(&r.kind) && !removed(&r.address))
+            .filter(|r| machines::is_machine(&r.kind) && !removed(&r.address))
             .map(|r| machines::machine_name(&r.address, &r.kind))
             .chain(
                 planned
                     .iter()
-                    .filter(|p| machines::is_vm(&p.kind) && matches!(p.action, tf::Action::Create | tf::Action::Replace))
+                    .filter(|p| machines::is_machine(&p.kind) && matches!(p.action, tf::Action::Create | tf::Action::Replace))
                     .map(|p| machines::machine_name(&p.address, &p.kind)),
             )
             .collect();

@@ -29,6 +29,7 @@ pub mod macos;
 mod pkexec;
 pub mod record;
 pub mod root;
+mod session_manager;
 mod steps;
 mod vmware_utility;
 pub mod windows;
@@ -38,10 +39,12 @@ pub use interaction::{BROADCOM_DOWNLOADS, Interaction, OVFTOOL_PAGE, Prompt, VMW
 pub use mac_image::set_app_name;
 pub use steps::{Agreement, NotServed, Note, Step, StepFailed, command_line, run_step, run_steps, step};
 
-/// A tool a setup installs.
+/// A tool a setup installs. Outside Isothrum a match on it keeps a `_` arm: a tool added later
+/// is then a minor release.
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cfg_attr(any(test, feature = "ts-rs"), derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Dependency {
     /// Docker: Docker Desktop on macOS and Windows, Docker Engine on Linux.
     Docker,
@@ -59,6 +62,10 @@ pub enum Dependency {
     Libvirt,
     /// The AWS CLI.
     Awscli,
+    /// The AWS CLI's Session Manager plugin, which ECS Exec runs through (a console into an
+    /// ECS task, a command run in it).
+    #[serde(rename = "session-manager-plugin")]
+    SessionManagerPlugin,
     /// The Azure CLI.
     Azurecli,
     /// The Google Cloud CLI.
@@ -121,26 +128,15 @@ pub struct NoBuild {
     pub why: &'static str,
 }
 
-/// Google Cloud CLI on Windows on Arm: Google's Windows installer (the one winget runs) puts no
-/// Python on an Arm64 computer, and the CLI needs one, so its install stops ("you must have
-/// Python installed", the installer's exit code 2). Google lists no Windows Arm64 build.
-/// Vagrant on Linux arm64: HashiCorp ships no Linux arm64 build (its apt repository serves amd64
-/// only), so apt installs the distribution's own (Debian 13: 2.3.7), older than the 2.4.0 a run
-/// needs. Before 2.4.0 Vagrant reads no box's architecture: on an arm64 computer it adds a box's
-/// `x86_64` build (checked: Debian's 2.3.7 on arm64 fetched `cloud-image/debian-13`'s
-/// `libvirt/amd64` box), so every project's VM is of the wrong CPU, and Isothrum refuses it.
-const VAGRANT_NO_BUILD: &[NoBuild] = &[NoBuild {
-    os: HostOs::Linux,
-    arch: Arch::Arm64,
-    why: "HashiCorp ships no Linux arm64 build, and the distribution's Vagrant is older than the 2.4.0 a run needs (an older one adds a box's x86_64 build on an arm64 computer)",
-}];
-
 /// Azure CLI's own Linux install, where a setup doesn't install it (dnf, no package manager).
 const AZURE_CLI_PAGE: &str = "https://learn.microsoft.com/cli/azure/install-azure-cli-linux";
 
 /// Google Cloud CLI's own install, where a setup doesn't install it.
 const GCLOUD_PAGE: &str = "https://cloud.google.com/sdk/docs/install";
 
+/// Google Cloud CLI on Windows on Arm: Google's Windows installer (the one winget runs) puts no
+/// Python on an Arm64 computer, and the CLI needs one, so its install stops ("you must have
+/// Python installed", the installer's exit code 2). Google lists no Windows Arm64 build.
 const GCLOUD_NO_BUILD: &[NoBuild] = &[NoBuild {
     os: HostOs::Windows,
     arch: Arch::Arm64,
@@ -148,8 +144,29 @@ const GCLOUD_NO_BUILD: &[NoBuild] = &[NoBuild {
 }];
 
 impl Dependency {
+    /// The tool as a person reads it in a sentence: "the AWS CLI", "Docker", "WSL 2".
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Dependency::Docker => "Docker",
+            Dependency::Vagrant => "Vagrant",
+            Dependency::Terraform => "Terraform",
+            Dependency::Virtualbox => "VirtualBox",
+            Dependency::Qemu => "QEMU",
+            Dependency::Utm => "UTM",
+            Dependency::Libvirt => "libvirt",
+            Dependency::Awscli => "the AWS CLI",
+            Dependency::SessionManagerPlugin => "the AWS CLI's Session Manager plugin",
+            Dependency::Azurecli => "the Azure CLI",
+            Dependency::Gcloud => "the Google Cloud CLI",
+            Dependency::Wsl => "WSL 2",
+            Dependency::VmwareUtility => "the Vagrant VMware Utility",
+            Dependency::Hyperv => "Hyper-V",
+        }
+    }
+
     /// Every tool, in the setup's order.
-    pub const ALL: [Dependency; 13] = [
+    pub const ALL: [Dependency; 14] = [
         Dependency::Docker,
         Dependency::Vagrant,
         Dependency::Terraform,
@@ -158,6 +175,7 @@ impl Dependency {
         Dependency::Utm,
         Dependency::Libvirt,
         Dependency::Awscli,
+        Dependency::SessionManagerPlugin,
         Dependency::Azurecli,
         Dependency::Gcloud,
         Dependency::Wsl,
@@ -190,15 +208,14 @@ impl Dependency {
                     Some("https://docs.docker.com/engine/install/"),
                 )
             },
-            Dependency::Vagrant => ToolRow {
-                no_build: VAGRANT_NO_BUILD,
-                ..row(
-                    ANY,
-                    Some(("vagrant", &["--version"])),
-                    Some("Hashicorp.Vagrant"),
-                    Some("https://developer.hashicorp.com/vagrant/install"),
-                )
-            },
+            // HashiCorp ships no Linux arm64 build: a setup builds it from HashiCorp's source there
+            // (`linux::vagrant_from_source`).
+            Dependency::Vagrant => row(
+                ANY,
+                Some(("vagrant", &["--version"])),
+                Some("Hashicorp.Vagrant"),
+                Some("https://developer.hashicorp.com/vagrant/install"),
+            ),
             Dependency::Terraform => row(ANY, Some(("terraform", &["version"])), Some("Hashicorp.Terraform"), None),
             Dependency::Virtualbox => ToolRow {
                 mac_app: Some("/Applications/VirtualBox.app"),
@@ -216,6 +233,7 @@ impl Dependency {
             },
             Dependency::Libvirt => row(Runs::As(Provider::Libvirt), None, None, Some("https://libvirt.org/")),
             Dependency::Awscli => row(ANY, Some(("aws", &["--version"])), Some("Amazon.AWSCLI"), None),
+            Dependency::SessionManagerPlugin => session_manager::ROW,
             Dependency::Azurecli => row(ANY, Some(("az", &["version"])), Some("Microsoft.AzureCLI"), Some(AZURE_CLI_PAGE)),
             Dependency::Gcloud => ToolRow {
                 no_build: GCLOUD_NO_BUILD,
@@ -500,7 +518,12 @@ pub fn refused_before_running(dep: Dependency, host: &crate::host::Host) -> Opti
         });
     }
     let dnf = host.os == HostOs::Linux && host.packages == Some(Packages::Linux(LinuxPackages::Dnf));
-    (dnf && matches!(dep, Dependency::Azurecli | Dependency::Gcloud | Dependency::VmwareUtility)).then_some(Refusal::AptOnly { dependency: dep })
+    let apt_only = match dep {
+        Dependency::Azurecli | Dependency::Gcloud | Dependency::VmwareUtility => true,
+        Dependency::Vagrant => linux::vagrant_from_source(host.arch),
+        _ => false,
+    };
+    (dnf && apt_only).then_some(Refusal::AptOnly { dependency: dep })
 }
 
 /// [`plan`]'s steps, as the host's OS makes them.

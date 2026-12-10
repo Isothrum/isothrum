@@ -36,9 +36,21 @@ const VM_TYPES: [&str; 18] = [
     "xenorchestra_vm",
 ];
 
-/// Whether a resource of type `kind` is a machine.
+/// Whether a resource of type `kind` is a VM.
 pub(super) fn is_vm(kind: &str) -> bool {
     VM_TYPES.contains(&kind)
+}
+
+/// Whether a resource of type `kind` is a container service ([`tf::SERVICE_TYPES`]): a machine
+/// that is its running container, reached through its cloud's exec ([`super::ecs`],
+/// [`super::container_apps`]; Cloud Run has none).
+pub(super) fn is_service(kind: &str) -> bool {
+    tf::SERVICE_TYPES.contains(&kind)
+}
+
+/// Whether a resource of type `kind` is a machine: a VM or a container service.
+pub(super) fn is_machine(kind: &str) -> bool {
+    is_vm(kind) || is_service(kind)
 }
 
 /// The machine name of the instance at `address`, of type `kind`: the address without its
@@ -82,15 +94,23 @@ fn segments(address: &str) -> Vec<String> {
     out
 }
 
-/// The machines among `managed`: each VM by its machine name ([`machine_name`]), with
-/// its state (a tainted one is unhealthy: a create or a provisioner of it failed).
+/// The machines among `managed`: each VM and container service by its machine name
+/// ([`machine_name`]), with its state (a tainted one is unhealthy: a create or a provisioner of
+/// it failed); a service that keeps no task running (`desired_count = 0`) stopped. A service has
+/// no address: its task's changes each time it starts.
 pub(super) fn machines_of(managed: &[tf::Resource]) -> Vec<SeenMachine> {
     managed
         .iter()
-        .filter(|r| is_vm(&r.kind))
+        .filter(|r| is_machine(&r.kind))
         .map(|r| SeenMachine {
             name: machine_name(&r.address, &r.kind),
-            state: if r.tainted { MachineState::Unhealthy } else { MachineState::Running },
+            state: if r.tainted {
+                MachineState::Unhealthy
+            } else if r.service.as_ref().is_some_and(|s| s.desired == Some(0)) {
+                MachineState::Stopped
+            } else {
+                MachineState::Running
+            },
             published: Vec::new(),
             kind: Some(r.kind.clone()),
             address: r.vm.address.clone(),
@@ -247,5 +267,23 @@ mod tests {
             assert_eq!(is_vm(kind), vm, "{kind}");
         }
         assert!(VM_TYPES.is_sorted(), "kept sorted, for its search");
+        assert!(is_service("aws_ecs_service") && !is_vm("aws_ecs_service"), "a service is a machine, not a VM");
+        assert!(is_machine("aws_ecs_service") && is_machine("aws_instance") && !is_machine("aws_ecs_cluster"));
+        for kind in ["azurerm_container_app", "google_cloud_run_v2_service"] {
+            assert!(is_service(kind) && !is_vm(kind), "{kind} is a service");
+        }
+        assert!(!is_machine("azurerm_container_app_environment"));
+    }
+
+    #[test]
+    fn a_service_that_keeps_no_task_running_is_stopped() {
+        let service = |name: &str, desired: u64| {
+            serde_json::json!({ "address": format!("aws_ecs_service.{name}"), "mode": "managed", "type": "aws_ecs_service",
+                "values": { "cluster": "stack", "name": name, "desired_count": desired } })
+        };
+        let held = tf::shown(&serde_json::json!({ "values": { "root_module": { "resources": [service("app", 1), service("idle", 0)] } } }).to_string())
+            .expect("state");
+        let states: Vec<(String, MachineState)> = machines_of(&held.managed).into_iter().map(|m| (m.name, m.state)).collect();
+        assert_eq!(states, [("app".to_owned(), MachineState::Running), ("idle".to_owned(), MachineState::Stopped)]);
     }
 }

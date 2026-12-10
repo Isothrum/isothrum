@@ -251,6 +251,7 @@ async fn screen(out: &Out<'_>, run: &Running<'_>, machine: &str, opts: &RunOptio
     let (address, websocket) = match &console.endpoint {
         Endpoint::Loopback(at) => (Some(at.to_string()), None),
         Endpoint::ProxmoxVnc(vnc) => (None, Some(websocket_shown(vnc, show))),
+        Endpoint::EsxiWebMks(mks) => (None, Some(ticket_shown(mks.websocket.expose(), mks.ticket.expose(), show))),
         _ => (None, None),
     };
     let password = console.password.as_ref().filter(|_| show).map(|p| p.expose().to_owned());

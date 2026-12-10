@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::secrets::SecretValue;
-use crate::tls::{Refusal, Tls, Trust};
+use crate::tls::{Refusal, Tls, Trust, chain};
 
 /// How long one request may take, connecting included.
 const REQUEST_LIMIT: Duration = Duration::from_secs(25);
@@ -48,12 +48,7 @@ impl Api {
     /// A client for this server's requests.
     pub(crate) fn client(&self) -> Result<Client, Failure> {
         let tls = Tls::new(self.trust).map_err(|e| Failure::Other(e.to_string()))?;
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls.config().clone())
-            .connect_timeout(REQUEST_LIMIT)
-            .timeout(REQUEST_LIMIT)
-            .build()
-            .map_err(|e| Failure::Other(format!("no HTTP client: {}", chain(&e))))?;
+        let http = tls.http_client(REQUEST_LIMIT).map_err(Failure::Other)?;
         Ok(Client { api: self.clone(), http, tls })
     }
 }
@@ -204,6 +199,32 @@ pub(crate) struct ClusterVm {
     pub(crate) status: Option<String>,
 }
 
+/// A node's `status`: its memory, the part read.
+#[derive(Debug, Deserialize)]
+struct NodeStatus {
+    memory: Option<NodeMemory>,
+}
+
+/// A node's memory, in bytes, as its status gives it.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+pub(crate) struct NodeMemory {
+    /// All of it.
+    pub(crate) total: u64,
+    /// What no process holds.
+    pub(crate) free: u64,
+    /// What the kernel could hand out (its free memory and the caches it can drop): Proxmox VE 9
+    /// gives it, earlier versions don't.
+    #[serde(default)]
+    pub(crate) available: Option<u64>,
+}
+
+impl NodeMemory {
+    /// What a new VM can take: the available memory where the node says it, else the free.
+    pub(crate) fn for_vms(&self) -> u64 {
+        self.available.unwrap_or(self.free)
+    }
+}
+
 impl ClusterVm {
     /// Whether it is VM `id`.
     pub(crate) fn is(&self, id: &str) -> bool {
@@ -270,6 +291,13 @@ impl Client {
         }
     }
 
+    /// Node `node`'s memory (`nodes/<node>/status`): all of it and what is free, in bytes.
+    pub(crate) async fn node_memory(&self, sign_in: &SignIn, node: &str) -> Result<NodeMemory, Failure> {
+        let url = format!("{}/api2/json/nodes/{node}/status", self.api.base);
+        let said: NodeStatus = self.request(signed(self.http.get(url), sign_in)).await?;
+        said.memory.ok_or_else(|| Failure::Other(format!("node {node}'s status without its memory")))
+    }
+
     /// The `data` of the answer to `request`.
     async fn request<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, Failure> {
         let answer = match request.send().await {
@@ -303,14 +331,6 @@ fn data<T: DeserializeOwned>(status: u16, body: &str) -> Result<T, Failure> {
         Ok(None) => Err(Failure::Other("an answer with no data".to_owned())),
         Err(e) => Err(Failure::Other(format!("an answer that isn't the API's JSON: {e}"))),
     }
-}
-
-/// An error with its causes, on one line.
-fn chain(e: &dyn std::error::Error) -> String {
-    std::iter::successors(Some(e), |e| e.source())
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(": ")
 }
 
 #[cfg(test)]

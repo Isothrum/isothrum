@@ -14,7 +14,19 @@ mod root_chains;
 
 #[test]
 fn every_tool_installs_on_apt_and_each_one_but_the_apt_only_ones_on_dnf() {
-    for dep in Dependency::ALL.into_iter().filter(|d| d.runs_on(HostOs::Linux)) {
+    // The Session Manager plugin is its user's, from AWS's page, on every distribution.
+    for packages in [LinuxPackages::Apt, LinuxPackages::Dnf] {
+        let plugin = install(
+            Dependency::SessionManagerPlugin,
+            Some(Packages::Linux(packages)),
+            Arch::Amd64,
+            None,
+            &prompted(),
+        );
+        assert!(matches!(plugin, Err(Refusal::NoBuild { .. })), "{plugin:?}");
+    }
+    let installed = |d: &Dependency| d.runs_on(HostOs::Linux) && d.no_build(HostOs::Linux, Arch::Amd64).is_none();
+    for dep in Dependency::ALL.into_iter().filter(installed) {
         let apt = install(dep, Some(Packages::Linux(LinuxPackages::Apt)), Arch::Amd64, Some("ada"), &prompted()).unwrap();
         assert_eq!((apt.len(), apt[0].program.as_str()), (1, "pkexec"), "{dep:?}");
         assert_eq!(apt[0].args[..3], ["env", "sh", "-c"], "{dep:?}");
@@ -157,17 +169,29 @@ fn only_proxy_variables_are_exported_from_the_file() {
 
 /// Regression: on Linux arm64 Vagrant's install went through HashiCorp's repository, which serves
 /// no arm64 Vagrant, so apt installed Debian's own 2.3.7: a run refuses it (2.4.0 or later), and it
-/// adds a box's `x86_64` build on an arm64 computer. It is refused there, saying why; every other
+/// adds a box's `x86_64` build on an arm64 computer. It was refused there since; it is built from
+/// HashiCorp's source now, through apt (its step says so), and refused through dnf. Every other
 /// tool's install is as on `x86_64`.
 #[test]
-fn vagrant_isnt_installed_on_linux_arm64_where_its_vendor_ships_no_build() {
-    let apt = Some(Packages::Linux(LinuxPackages::Apt));
-    let refused = install(Dependency::Vagrant, apt, Arch::Arm64, Some("ada"), &prompted()).unwrap_err();
-    assert!(
-        matches!(refused, Refusal::NoBuild { dependency: Dependency::Vagrant, os: HostOs::Linux, arch: Arch::Arm64, why } if why.contains("2.4.0")),
-        "{refused:?}"
+fn vagrant_on_linux_arm64_is_built_from_source_through_apt() {
+    let (apt, dnf) = (Some(Packages::Linux(LinuxPackages::Apt)), Some(Packages::Linux(LinuxPackages::Dnf)));
+    let steps = install(Dependency::Vagrant, apt, Arch::Arm64, Some("ada"), &prompted()).unwrap();
+    assert_eq!((steps.len(), steps[0].program.as_str()), (1, "pkexec"));
+    assert_eq!(steps[0].args.last().unwrap(), &scripts::vagrant_source_script().into_string());
+    assert_eq!(
+        steps[0].note,
+        Some(crate::install::Note::VagrantFromSource {
+            version: scripts::VAGRANT_SOURCE_VERSION
+        })
     );
-    assert!(install(Dependency::Vagrant, apt, Arch::Amd64, Some("ada"), &prompted()).is_ok());
+    assert_eq!(
+        install(Dependency::Vagrant, dnf, Arch::Arm64, Some("ada"), &prompted()).unwrap_err(),
+        Refusal::AptOnly {
+            dependency: Dependency::Vagrant
+        }
+    );
+    let amd64 = install(Dependency::Vagrant, apt, Arch::Amd64, Some("ada"), &prompted()).unwrap();
+    assert_eq!((amd64[0].args.last().unwrap(), amd64[0].note), (&vagrant_script().into_string(), None));
     for dep in Dependency::ALL.into_iter().filter(|d| d.runs_on(HostOs::Linux) && *d != Dependency::Vagrant) {
         assert_eq!(
             install(dep, apt, Arch::Arm64, Some("ada"), &prompted()).is_ok(),
@@ -175,6 +199,34 @@ fn vagrant_isnt_installed_on_linux_arm64_where_its_vendor_ships_no_build() {
             "{dep:?}"
         );
     }
+}
+
+/// A Vagrant built from source is on record as the tool itself, not a package: its removal is its
+/// folder's, without a package manager too; HashiCorp's package is removed through the package
+/// manager, as before.
+#[test]
+fn a_vagrant_built_from_source_is_removed_as_its_folder() {
+    let mut host = crate::testing::linux_host(std::path::Path::new("/nonexistent/isothrum-vagrant-source"));
+    host.packages = Some(Packages::Linux(LinuxPackages::Apt));
+    host.arch = Arch::Arm64;
+    assert_eq!(crate::install::items(Dependency::Vagrant, &host), [Item::Tool(Dependency::Vagrant)]);
+    host.arch = Arch::Amd64;
+    assert_eq!(crate::install::items(Dependency::Vagrant, &host), [Item::Package("vagrant".into())]);
+    let tool = [Item::Tool(Dependency::Vagrant)];
+    for packages in [None, Some(Packages::Linux(LinuxPackages::Apt))] {
+        let removal = uninstall(Dependency::Vagrant, packages, &tool, &prompted()).unwrap();
+        assert_eq!(
+            removal[0].args.last().unwrap(),
+            &scripts::vagrant_source_removal().into_string(),
+            "{packages:?}"
+        );
+    }
+    assert_eq!(
+        uninstall(Dependency::Vagrant, Some(Packages::Linux(LinuxPackages::Apt)), &[], &prompted()).unwrap_err(),
+        Refusal::NothingAdded {
+            dependency: Dependency::Vagrant
+        }
+    );
 }
 
 /// What a setup's plan knows it would refuse before running anything is what the install

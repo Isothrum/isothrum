@@ -172,6 +172,59 @@ fn login_names_at_the_edges_of_what_goes_unquoted_into_the_script() {
     assert!(!s.contains('\n'));
 }
 
+/// Vagrant built from source on Linux arm64: its prerequisites through apt, a command of someone
+/// else's at its place or a Ruby it doesn't build with stopping it first, and its archive trusted
+/// only once it hashes to the pinned SHA-256, before anything in it runs.
+#[test]
+fn vagrant_from_source_checks_what_it_would_replace_and_what_it_downloads_before_it_builds() {
+    let s = vagrant_source_script();
+    assert!(crate::testing::sh_parses(&s), "not valid sh: {s}");
+    for package in ["ruby", "ruby-dev", "build-essential", "libssl-dev", "libarchive-tools", "openssh-client"] {
+        assert!(s.split_whitespace().any(|w| w == package), "{package}: {s}");
+    }
+    assert_eq!(VAGRANT_SOURCE_SHA256.len(), 64);
+    let at = |what: &str| s.find(what).unwrap_or_else(|| panic!("{what} in {s}"));
+    let archive = format!("https://github.com/hashicorp/vagrant/archive/refs/tags/v{VAGRANT_SOURCE_VERSION}.tar.gz");
+    let order = [
+        at(&vagrant_source_wrote(VAGRANT_SOURCE_COMMAND)),
+        at("apt-get install"),
+        at("RUBY_VERSION"),
+        at(&archive),
+        at(&format!("{VAGRANT_SOURCE_SHA256}  $d/vagrant.tar.gz\" | sha256sum -c")),
+        at("tar -xzf"),
+        at("gem build"),
+        at("gem install"),
+        at(&format!("mv -f {VAGRANT_SOURCE_COMMAND}.new {VAGRANT_SOURCE_COMMAND}")),
+        at("--version"),
+    ];
+    assert!(order.is_sorted(), "{order:?}: {s}");
+    assert!(
+        s.contains(&format!("mv {VAGRANT_SOURCE_DIR}.new {VAGRANT_SOURCE_DIR}")),
+        "swapped in once whole: {s}"
+    );
+    let removal = vagrant_source_removal();
+    assert!(crate::testing::sh_parses(&removal), "not valid sh: {removal}");
+    assert!(removal.contains(&vagrant_source_wrote(VAGRANT_SOURCE_COMMAND)), "{removal}");
+}
+
+/// The command the source build writes is the one its install and its removal know as theirs,
+/// through the shell's quoting; someone's own at its place isn't.
+#[cfg(unix)]
+#[test]
+fn the_command_the_source_build_writes_is_known_as_its_own() {
+    let dir = crate::testing::fresh_dir("vagrant-source-command");
+    let ours = dir.join("ours").to_string_lossy().into_owned();
+    let theirs = dir.join("theirs").to_string_lossy().into_owned();
+    std::fs::write(&theirs, "#!/bin/sh\nexec /opt/vagrant/bin/vagrant \"$@\"\n").unwrap();
+    assert!(crate::testing::sh(&write_vagrant_source_command(&ours), &[]).status.success());
+    let text = std::fs::read_to_string(&ours).unwrap();
+    assert!(text.starts_with("#!/bin/sh\n# Vagrant "), "{text}");
+    assert_eq!(text.lines().last(), Some(vagrant_source_runs().as_str()));
+    assert!(crate::testing::sh(&vagrant_source_wrote(&ours), &[]).status.success());
+    assert!(!crate::testing::sh(&vagrant_source_wrote(&theirs), &[]).status.success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The vendors' repositories: each set up the same way, its key pinned, its release found.
 mod repos;
 

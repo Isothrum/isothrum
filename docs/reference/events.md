@@ -124,6 +124,7 @@ An `error`'s `detail`, when the failure has typed fields: `v`, its `kind`, and t
 | `address_pool_overlap` | `reason` | A network the run makes needs an address block another network holds. |
 | `no_console` | `machine` | A machine has no graphical console to reach. |
 | `server_auth_failed` | `server`? | The server the run is on refused its credentials. |
+| `server_full` | `free_mb`, `machines`, `needed_mb`, `node`, `server`? | The Proxmox VE node hasn't the memory free for the VMs a step would make. |
 | `io` | `action`, `path` | A file or folder couldn't be read or written. |
 | `state_conflict` | `expected`, `found`? | The run moved between a read and the write that would have moved it. |
 | `lease_held` | `pid`, `scope` | A live process holds the lease asked for. |

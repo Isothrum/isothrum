@@ -22,7 +22,8 @@ pub(crate) struct Screen {
     /// Where a VNC or RDP viewer connects, on this computer's loopback (`127.0.0.1:5901`); null
     /// for a console reached through its websocket.
     pub(crate) address: Option<String>,
-    /// Proxmox VE's VNC websocket; its ticket is hidden unless `--show-password`.
+    /// Proxmox VE's or an ESXi host's VNC websocket; its ticket is hidden unless
+    /// `--show-password`.
     pub(crate) websocket: Option<String>,
     /// Who to sign in as, when the console asks.
     pub(crate) user: Option<String>,

@@ -22,15 +22,20 @@ fn terraform() -> FakeProcesses {
     })
 }
 
+/// Asserts `request` is signed in with the run's token.
+fn signed_in(request: &Request) {
+    assert_eq!(
+        request.header("authorization"),
+        Some(format!("PVEAPIToken={TOKEN}").as_str()),
+        "signed in with the run's token"
+    );
+}
+
 /// Proxmox VE's API answering each request by its path: `listing` for `cluster/resources`,
 /// `free_id` (the id `cluster/nextid` gives back, or a refusal) for `nextid`.
 fn api(listing: &'static str, free_id: Option<&'static str>) -> impl Fn(&Request) -> (u16, String) + Send + Sync + 'static {
     move |request| {
-        assert_eq!(
-            request.header("authorization"),
-            Some(format!("PVEAPIToken={TOKEN}").as_str()),
-            "signed in with the run's token"
-        );
+        signed_in(request);
         assert_eq!(request.method, "GET", "a read is a GET");
         if request.target.ends_with("/api2/json/cluster/resources?type=vm") {
             (200, listing.to_owned())
@@ -119,4 +124,68 @@ async fn a_run_without_its_token_or_the_servers_pin_sends_it_nothing() {
         );
     }
     assert_eq!(server.requests().len(), 0, "no request reached it");
+}
+
+/// A module adding a 4 GB VM, `worker`, on node `pve` (the run's `node`).
+const ADDING_A_VM: &str = r#"
+variable "node" { type = string }
+resource "proxmox_virtual_environment_vm" "worker" {
+  node_name = var.node
+  memory { dedicated = 4096 }
+}
+"#;
+
+/// Proxmox VE's API answering node `pve`'s status with `free_mb` of memory free (of 8 GB).
+fn node_with(free_mb: u64) -> impl Fn(&Request) -> (u16, String) + Send + Sync + 'static {
+    move |request| {
+        signed_in(request);
+        assert!(request.target.ends_with("/api2/json/nodes/pve/status"), "an unscripted request: {request:?}");
+        let memory = serde_json::json!({ "total": 8192_u64 << 20, "used": (8192 - free_mb) << 20, "free": free_mb << 20 });
+        (200, serde_json::json!({ "data": { "memory": memory } }).to_string())
+    }
+}
+
+/// `up` of [`ADDING_A_VM`] against `server`, Terraform scripted to apply when `applies`: what it
+/// answered, and the verbs Terraform ran.
+async fn up_adding_a_vm(server: &Server, applies: bool) -> (Result<()>, Vec<String>) {
+    let stack = stack();
+    std::fs::write(stack.module.path().join("main.tf"), ADDING_A_VM).expect("the module");
+    let mut fake = FakeProcesses::script().expect("terraform init", Reply::ok("")).expect(
+        "terraform plan -input=false -json",
+        Reply::ok(&planned_line("proxmox_virtual_environment_vm", "worker", "create")),
+    );
+    if applies {
+        fake = fake.expect("terraform apply -auto-approve", Reply::ok(APPLY));
+    }
+    let fake = fake.build();
+    let mut given = run(server, Some(pinned()), true);
+    given.push(("TF_VAR_node".to_owned(), "pve".to_owned()));
+    let given: Vec<(&str, &str)> = given.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let up = with_cx_given(&stack, &fake, &given, async |cx| Terraform.up(cx).await).await;
+    (up, fake.calls().iter().map(|c| c.args[0].clone()).collect())
+}
+
+/// Regression: a 4 GB VM added to a running module on a node with less free let Terraform make it, then the
+/// node's kernel killed it as its guest filled its memory, and the step failed 11 minutes on with an SSH
+/// session cut. Refused before anything is made, naming the node, the VM and the memory.
+#[tokio::test]
+async fn a_vm_the_node_hasnt_the_memory_for_is_refused_before_terraform_makes_it() {
+    let server = Server::start(node_with(4000)).await.unwrap();
+    let (up, verbs) = up_adding_a_vm(&server, false).await;
+    let e = up.expect_err("refused");
+    assert_eq!(e.code(), ErrorCode::ServerFull, "{e}");
+    let said = e.to_string();
+    for part in ["`pve`", "4000 MB", "worker", "4505 MB"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert_eq!(verbs, ["init", "plan"], "nothing applied");
+}
+
+/// A node with the room for it: the apply goes on.
+#[tokio::test]
+async fn a_vm_the_node_has_the_memory_for_is_made() {
+    let server = Server::start(node_with(6000)).await.unwrap();
+    let (up, verbs) = up_adding_a_vm(&server, true).await;
+    up.expect("up");
+    assert_eq!(verbs, ["init", "plan", "apply"]);
 }

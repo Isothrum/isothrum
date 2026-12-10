@@ -41,6 +41,12 @@ fn answer(stack: &Mutex<Stack>, call: &Call) -> Reply {
                 ..Reply::ok("")
             }
         }
+        // An update meets a read under way: Vagrant's index lock, once it announced provisioning.
+        ["up", "--provider", "virtualbox", "--provision"] if stack.reading_until.is_some_and(|until| tokio::time::Instant::now() < until) => {
+            let mut said = locked("web");
+            said.stdout.insert(0, "==> web: Running provisioner: shell...".to_owned());
+            said
+        }
         ["up", "--provider", "virtualbox", ..] => {
             stack.made.insert("web", true);
             Reply {
@@ -231,4 +237,55 @@ async fn two_reads_of_a_run_at_once_never_meet_each_others_locks() {
         isothrum_test_support::assert_every!(states(&read).into_values(), |s: &MachineState| *s != MachineState::Busy);
     }
     assert!(screen.as_ref().err().is_none_or(|e| !e.to_string().contains("another process")), "{screen:?}");
+}
+
+/// Regression: an app's "Open in VMware ESXi" waited minutes, its read in line behind the
+/// status reads the app polls (each a minute or more on ESXi), and so did an ESXi VM's screen
+/// window. A machine the run read running moments ago opens in its app, and reaches its screen,
+/// without another read; one it never read running is read.
+#[tokio::test(start_paused = true)]
+async fn a_machine_read_running_moments_ago_opens_without_another_read() {
+    let (stack, _fake, _root, project, runner) = stack();
+    let opts = virtualbox();
+    let run = runner.open(&project, None).expect("opened");
+    assert!(up_and_read(&run, &opts).await.live);
+    let before = model(&stack).reads;
+
+    let opened = run.native_console("web", &opts).await;
+    assert!(opened.as_ref().err().is_none_or(|e| e.code() != ErrorCode::MachineUnknown), "{opened:?}");
+    assert_eq!(model(&stack).reads, before, "Vagrant isn't asked again for its app");
+    let reached = run.graphical_console("web", &opts).await;
+    assert!(reached.as_ref().err().is_none_or(|e| e.code() != ErrorCode::MachineUnknown), "{reached:?}");
+    assert_eq!(model(&stack).reads, before, "Vagrant isn't asked again for its screen");
+
+    let never_up = run.native_console("toolbox", &opts).await.expect_err("toolbox isn't up");
+    assert_eq!(model(&stack).reads, before + 1, "a machine not read running is read: {never_up}");
+}
+
+/// Regression: an update adding a machine to an ESXi run failed ("another process holds the
+/// machine's lock"): the app's status read was under way, each of its Vagrant calls seconds long,
+/// when the update began, and an update that had announced provisioning isn't made again. An operation
+/// waits for a read of its own runner already asking the tool, and a read waiting behind it then
+/// asks nothing.
+#[tokio::test(start_paused = true)]
+async fn an_operation_waits_for_a_read_under_way_before_it_acts() {
+    let (stack, _fake, _root, project, runner) = stack();
+    let opts = virtualbox();
+    let run = runner.open(&project, None).expect("opened");
+    assert!(up_and_read(&run, &opts).await.live);
+    model(&stack).read_takes = Duration::from_secs(15);
+
+    let update = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        run.update(&opts, &Recorder::new()).await
+    };
+    let later_read = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        run.status_with(&opts).await
+    };
+    let (read, updated, later) = tokio::join!(run.status_with(&opts), update, later_read);
+    assert!(read.expect("the read under way").live);
+    updated.expect("the update went through once the read ended");
+    let later = later.expect("a read during the update");
+    assert!(!later.live, "a read behind the update asks nothing of Vagrant: {later:?}");
 }

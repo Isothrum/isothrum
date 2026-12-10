@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use isothrum_client::proto::{Command, ConsoleEndpoint, OpOptions, Target};
 use isothrum_client::v1::{OperationPhase, phase_of};
-use isothrum_client::{Client, ClientError};
+use isothrum_client::{Client, ClientError, ShellInto};
 use isothrum_runner::store::{OperationId, Store};
 use isothrum_runner::{
     BoxFuture, Console, ConsoleProtocol, Desired, Endpoint, ErrorCode, NativeConsole, RunName, RunRecord, RunState, SecretValue, ServiceEndpoint, ShellCommand,
@@ -55,6 +55,19 @@ impl Engine for Machines {
             }
             let user = user.unwrap_or("root");
             Ok(ShellCommand::new("docker", ["exec", "-it", "-u", user, at.run.as_str()], "/stacks/web"))
+        })
+    }
+
+    fn console_command_with<'a>(
+        &'a self,
+        at: Opened<'a>,
+        options: &'a OpOptions,
+        machine: &'a str,
+        user: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ShellCommand, Refusal>> {
+        Box::pin(async move {
+            let shell = self.console_command(at, machine, user).await?;
+            Ok(shell.with_env(options.secrets.clone().into_iter().collect()))
         })
     }
 
@@ -269,4 +282,22 @@ async fn the_way_into_a_machine_its_screen_its_app_and_the_key_come_from_the_eng
     let reason = tokio::time::timeout(common::PATIENCE, held.closed()).await.expect("in time");
     assert!(reason.contains("closed the connection"), "{reason}");
     common::ended(serving).await.expect("the service ended");
+}
+
+/// Regression: a shell's request carried no options, so an ESXi run's shell had no password.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shells_options_reach_the_engine() {
+    let home = tempfile::tempdir().expect("a home");
+    let (client, serving) = serve(home.path(), &[]).await.expect("a service answering");
+    let secrets = std::iter::once(("ESXI_PASSWORD".to_owned(), "right".to_owned())).collect();
+    let given = OpOptions {
+        secrets,
+        ..OpOptions::default()
+    };
+    let shell = client
+        .console_command_with(&run("web"), None, given, ShellInto { machine: "web", user: None })
+        .await
+        .expect("a way in");
+    assert_eq!(shell.env, [("ESXI_PASSWORD".to_owned(), "right".to_owned())]);
+    common::stopped(&client, Command::Shutdown, serving).await.expect("the service stopped");
 }

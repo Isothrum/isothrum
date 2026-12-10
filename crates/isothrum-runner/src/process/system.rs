@@ -137,6 +137,9 @@ impl SystemProcesses {
         let Some(started) = tree.child.as_deref_mut() else {
             return Err(io(std::io::Error::other("the process went away")));
         };
+        // A held input's write end, kept here until it exits: waiting for a child closes the one
+        // it holds itself.
+        let _held = started.stdin().take();
         // While it runs, what it starts in its group is recorded beside it.
         let status = tokio::select! {
             biased;
@@ -204,6 +207,8 @@ impl SystemProcesses {
             env,
             cwd: spec.cwd.clone(),
             stdin,
+            held_stdin: spec.held_stdin,
+            terminal_input: spec.terminal_input.clone(),
         })
     }
 }
@@ -217,15 +222,30 @@ pub(super) struct Launch {
     /// Changes to this process's environment, in order: a value sets the variable, none removes it.
     pub(super) env: Vec<(OsString, Option<OsString>)>,
     pub(super) cwd: Option<PathBuf>,
-    /// Its input, else none (the null device).
+    /// Its input, else none (the null device, or a pipe kept open with `held_stdin`).
     pub(super) stdin: Option<std::fs::File>,
+    /// Without an input file, a pipe kept open until it exits instead of the null device: its
+    /// write end stays with the child's handle, which lives until it is waited for.
+    pub(super) held_stdin: bool,
+    /// Without an input file, a terminal of its own instead, this text typed into it.
+    pub(super) terminal_input: Option<String>,
 }
 
 /// Starts `launch` as the leader of a process group of its own, its output piped.
 #[cfg(unix)]
 #[expect(clippy::disallowed_methods, reason = "the process module's spawner: every tool call of the runner starts here")]
 fn start(launch: Launch) -> std::io::Result<Box<dyn ChildWrapper>> {
-    let stdin = launch.stdin.map_or_else(Stdio::null, Stdio::from);
+    let mut terminal = None;
+    let stdin = match launch.stdin {
+        Some(file) => Stdio::from(file),
+        None if launch.terminal_input.is_some() => {
+            let (opened, input) = super::terminal::Terminal::open()?;
+            terminal = Some(opened);
+            input
+        }
+        None if launch.held_stdin => Stdio::piped(),
+        None => Stdio::null(),
+    };
     let mut cmd = CommandWrap::with_new(&launch.program, |c: &mut Command| {
         c.args(&launch.args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
         for (var, value) in &launch.env {
@@ -239,13 +259,23 @@ fn start(launch: Launch) -> std::io::Result<Box<dyn ChildWrapper>> {
         }
     });
     cmd.wrap(process_wrap::tokio::ProcessGroup::leader());
-    cmd.spawn()
+    let child = cmd.spawn()?;
+    Ok(match (terminal, launch.terminal_input) {
+        (Some(terminal), Some(text)) => terminal.typed(child, text)?,
+        _ => child,
+    })
 }
 
 /// Starts `launch` inside a kill-on-close job object of its own, headless, its output piped
 /// ([`super::job`]).
 #[cfg(windows)]
 fn start(launch: Launch) -> std::io::Result<Box<dyn ChildWrapper>> {
+    if launch.stdin.is_none() && launch.terminal_input.is_some() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "it reads from a terminal, which is given on Unix only",
+        ));
+    }
     super::job::spawn(launch)
 }
 

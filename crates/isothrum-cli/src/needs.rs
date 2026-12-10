@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use isothrum_machine::Context;
-use isothrum_machine::install::{self, Dependency, Elevation, Interaction, Prompt};
+use isothrum_machine::install::{self, Elevation, Interaction, Prompt};
 use isothrum_machine::requirements::{self, Asking, Need, Plan, Requirement, Uses};
 use isothrum_runner::{Project, SystemProcesses};
 
@@ -99,32 +99,13 @@ fn need_line(need: &Need) -> String {
 /// A requirement as a person reads it.
 pub(crate) fn name(requirement: Requirement) -> String {
     match requirement {
-        Requirement::Tool { dependency } => tool_name(dependency).to_owned(),
+        Requirement::Tool { dependency } => dependency.name().to_owned(),
         Requirement::ComposePlugin => "Docker Compose".to_owned(),
         Requirement::EngineRunning => "the container engine, running".to_owned(),
         Requirement::Hypervisor { provider } => format!("the {} hypervisor", provider.id()),
         Requirement::VagrantPlugin { provider } => format!("the Vagrant plugin {}", provider.plugin().unwrap_or(provider.id())),
         Requirement::Ovftool => "VMware's OVF Tool".to_owned(),
         _ => format!("{requirement:?}"),
-    }
-}
-
-/// A tool as a person reads it.
-fn tool_name(dependency: Dependency) -> &'static str {
-    match dependency {
-        Dependency::Docker => "Docker",
-        Dependency::Vagrant => "Vagrant",
-        Dependency::Terraform => "Terraform",
-        Dependency::Virtualbox => "VirtualBox",
-        Dependency::Qemu => "QEMU",
-        Dependency::Utm => "UTM",
-        Dependency::Libvirt => "libvirt",
-        Dependency::Awscli => "the AWS CLI",
-        Dependency::Azurecli => "the Azure CLI",
-        Dependency::Gcloud => "the Google Cloud CLI",
-        Dependency::Wsl => "WSL 2",
-        Dependency::VmwareUtility => "the Vagrant VMware Utility",
-        Dependency::Hyperv => "Hyper-V",
     }
 }
 
@@ -206,7 +187,7 @@ fn need_json(need: &Need) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use isothrum_machine::install::Refusal;
+    use isothrum_machine::install::{Dependency, Refusal};
     use isothrum_machine::providers::Provider;
 
     use super::*;

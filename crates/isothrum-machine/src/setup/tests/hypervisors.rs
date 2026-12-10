@@ -155,14 +155,23 @@ fn vmwares_plugin_is_planned_only_after_its_utilitys_install() {
 }
 
 /// Regression: on Fedora (dnf) the setup offered VMware's utility, which installs through apt
-/// only, and queued its plugin after it; on Linux arm64 it offered Vagrant, whose vendor ships no
-/// build there. Both installs were refused when run. Each is its user's now, with no plugin.
+/// only, and queued its plugin after it; on Linux arm64 it offered Vagrant, which HashiCorp ships
+/// no build of. Both installs were refused when run. Each is its user's now, with no plugin
+/// (Vagrant on Linux arm64 through dnf only, since its source build: the test below).
 #[test]
 fn an_install_refused_here_is_its_users_and_vmwares_plugin_waits_for_it() {
     let mut m = vmware_without_its_utility();
     m.host.packages = Some(crate::host::Packages::Linux(crate::host::LinuxPackages::Dnf));
     let o = options(&m, false);
-    assert_eq!(o.own_installs, [Dependency::Azurecli, Dependency::Gcloud, Dependency::VmwareUtility]);
+    assert_eq!(
+        o.own_installs,
+        [
+            Dependency::SessionManagerPlugin,
+            Dependency::Azurecli,
+            Dependency::Gcloud,
+            Dependency::VmwareUtility
+        ]
+    );
     let vagrant = &o.hypervisors[0].vagrant;
     assert_eq!(vagrant.iter().map(Action::kind).collect::<Vec<_>>(), ["manual"], "{vagrant:?}");
     assert!(
@@ -176,29 +185,176 @@ fn an_install_refused_here_is_its_users_and_vmwares_plugin_waits_for_it() {
         ),
         "{vagrant:?}"
     );
+}
 
+/// Vagrant on Linux arm64 is built from source through apt only: on a dnf distribution it is its
+/// user's, for the distribution; through apt, and on amd64 through dnf, the setup installs it.
+#[test]
+fn vagrant_on_linux_arm64_is_its_users_through_dnf_only() {
     let mut libvirt = status(Provider::Libvirt, true, None);
     libvirt.needs = vec![Need::Vagrant];
     let mut arm = bare(HostOs::Linux, vec![libvirt]);
     arm.host.arch = crate::host::Arch::Arm64;
-    assert_eq!(options(&arm, false).own_installs, [Dependency::Vagrant]);
+    arm.host.packages = Some(crate::host::Packages::Linux(crate::host::LinuxPackages::Dnf));
+    assert!(options(&arm, false).own_installs.contains(&Dependency::Vagrant));
     let on_arm = &options(&arm, false).hypervisors[0].vagrant;
     assert!(
         matches!(
             &on_arm[..],
             [Action::Manual {
+                reason: ManualReason::Distribution,
                 dependency: Some(Dependency::Vagrant),
                 ..
             }]
         ),
         "{on_arm:?}"
     );
-    arm.host.arch = crate::host::Arch::Amd64;
-    assert!(matches!(
-        &options(&arm, false).hypervisors[0].vagrant[..],
-        [Action::Install {
-            dependency: Dependency::Vagrant,
-            ..
-        }]
-    ));
+    for (arch, packages) in [
+        (crate::host::Arch::Arm64, crate::host::LinuxPackages::Apt),
+        (crate::host::Arch::Amd64, crate::host::LinuxPackages::Dnf),
+    ] {
+        arm.host.arch = arch;
+        arm.host.packages = Some(crate::host::Packages::Linux(packages));
+        assert!(!options(&arm, false).own_installs.contains(&Dependency::Vagrant), "{arch:?} {packages:?}");
+        assert!(
+            matches!(
+                &options(&arm, false).hypervisors[0].vagrant[..],
+                [Action::Install {
+                    dependency: Dependency::Vagrant,
+                    ..
+                }]
+            ),
+            "{arch:?} {packages:?}"
+        );
+    }
+}
+
+/// Debian on arm64 (apt) with libvirt installed, and neither Vagrant nor its libvirt plugin, as
+/// the machine check finds it there.
+fn debian_arm64_without_vagrant() -> Machine {
+    let mut libvirt = status(Provider::Libvirt, true, Some(Unavailable::VagrantMissing));
+    libvirt.plugin = Some("vagrant-libvirt".into());
+    libvirt.plugin_installed = false;
+    libvirt.needs = needs(false, false, None);
+    let mut m = bare(HostOs::Linux, vec![libvirt]);
+    m.host.arch = crate::host::Arch::Arm64;
+    m.host.packages = Some(crate::host::Packages::Linux(crate::host::LinuxPackages::Apt));
+    m
+}
+
+/// On Debian arm64 the setup builds Vagrant from HashiCorp's source, then installs libvirt's
+/// plugin through it, as on amd64 with HashiCorp's package. Before, HashiCorp shipping no Linux
+/// arm64 build left Vagrant to its user there.
+#[test]
+fn on_debian_arm64_the_setup_builds_vagrant_then_installs_the_plugin_through_it() {
+    let m = debian_arm64_without_vagrant();
+    let o = options(&m, false);
+    assert_eq!(o.hypervisor, Some(Provider::Libvirt));
+    assert!(!o.own_installs.contains(&Dependency::Vagrant), "{:?}", o.own_installs);
+    assert_eq!(
+        o.hypervisors[0].vagrant,
+        [
+            Action::Install {
+                dependency: Dependency::Vagrant,
+                interactions: vec![PKEXEC],
+            },
+            Action::Plugin {
+                plugin: "vagrant-libvirt".into()
+            }
+        ]
+    );
+    let on_arm64 = plan_of(&m, &wanted(&[SetupPath::Vm], &[]));
+    assert_eq!(steps(&on_arm64), named(&[("vagrant", "install"), ("plugin:vagrant-libvirt", "plugin")]));
+    let mut amd64 = m;
+    amd64.host.arch = crate::host::Arch::Amd64;
+    assert_eq!(steps(&plan_of(&amd64, &wanted(&[SetupPath::Vm], &[]))), steps(&on_arm64));
+}
+
+/// Regression: on Linux arm64 the plan left Vagrant to its user, then installed libvirt's plugin
+/// with no Vagrant to install it (`vagrant is not available on this machine`). Where Vagrant is
+/// still its user's there (a dnf distribution: its source build goes through apt only), the plan
+/// says the distribution is why, and the plugin waits for the check after its user's own Vagrant.
+#[test]
+fn on_a_dnf_linux_arm64_vagrant_is_its_users_and_no_plugin_comes_before_it() {
+    let mut m = debian_arm64_without_vagrant();
+    m.host.packages = Some(crate::host::Packages::Linux(crate::host::LinuxPackages::Dnf));
+    let o = options(&m, false);
+    let vagrant = Action::Manual {
+        interactions: Vec::new(),
+        reason: ManualReason::Distribution,
+        dependency: Some(Dependency::Vagrant),
+        url: Some("https://developer.hashicorp.com/vagrant/install".into()),
+    };
+    assert_eq!(o.hypervisor, Some(Provider::Libvirt));
+    assert_eq!(o.hypervisors[0].vagrant, std::slice::from_ref(&vagrant));
+    assert_eq!(
+        left_alone(&vagrant),
+        Some(LeftAlone::Distribution {
+            dependency: Some(Dependency::Vagrant)
+        })
+    );
+
+    // The setup's own hypervisor, and one asked for though neither wanted is offered here.
+    for asked in [&[][..], &[Provider::Hyperv, Provider::Virtualbox]] {
+        let p = plan(&m, &o, &wanted(&[SetupPath::Docker, SetupPath::Vm], asked));
+        let vm_steps: Vec<_> = p
+            .steps
+            .iter()
+            .filter(|s| !s.item.starts_with("docker") && !s.item.starts_with("engine:"))
+            .collect();
+        let expected: Vec<(&str, &Action)> = if asked.is_empty() { vec![("vagrant", &vagrant)] } else { Vec::new() };
+        assert_eq!(vm_steps.iter().map(|s| (s.item.as_str(), &s.action)).collect::<Vec<_>>(), expected, "{asked:?}");
+    }
+    let none_offered = plan(&m, &o, &wanted(&[SetupPath::Vm], &[Provider::Hyperv, Provider::Virtualbox]));
+    assert_eq!(none_offered.hypervisor, None);
+    assert_eq!(
+        none_offered.passed_over,
+        [(Provider::Hyperv, PassedOver::NotOffered), (Provider::Virtualbox, PassedOver::NotOffered)]
+    );
+
+    // Once its user installed a Vagrant of their own, the next check's plan installs the plugin.
+    let mut theirs = m;
+    theirs.providers[0].needs = needs(true, false, None);
+    let after_theirs = plan_of(&theirs, &wanted(&[SetupPath::Vm], &[]));
+    assert_eq!(steps(&after_theirs), named(&[("plugin:vagrant-libvirt", "plugin")]));
+}
+
+/// A tool its vendor ships no build of here is left to its user for that reason. No plan makes
+/// one today (each tool a setup's plan installs has a build, or a source build, wherever it
+/// plans it); an embedder's action may still say it.
+#[test]
+fn a_tool_without_a_build_here_is_its_users_for_that_reason() {
+    let gcloud = Action::Manual {
+        interactions: Vec::new(),
+        reason: ManualReason::NoBuild,
+        dependency: Some(Dependency::Gcloud),
+        url: None,
+    };
+    assert_eq!(
+        left_alone(&gcloud),
+        Some(LeftAlone::NoBuild {
+            dependency: Some(Dependency::Gcloud)
+        })
+    );
+}
+
+/// Vagrant on a Linux without apt or dnf is its user's for the distribution, with no plugin before
+/// it either.
+#[test]
+fn a_vagrant_left_to_its_user_for_the_distribution_has_no_plugin_planned_before_it() {
+    let mut m = debian_arm64_without_vagrant();
+    m.host.arch = crate::host::Arch::Amd64;
+    m.packages_installed = false;
+    let vagrant = &options(&m, false).hypervisors[0].vagrant;
+    assert!(
+        matches!(
+            &vagrant[..],
+            [Action::Manual {
+                reason: ManualReason::Distribution,
+                dependency: Some(Dependency::Vagrant),
+                ..
+            }]
+        ),
+        "{vagrant:?}"
+    );
 }

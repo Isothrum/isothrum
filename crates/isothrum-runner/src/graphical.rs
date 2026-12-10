@@ -94,6 +94,25 @@ pub enum Endpoint {
     Loopback(SocketAddr),
     /// Proxmox VE's VNC websocket, through its API.
     ProxmoxVnc(ProxmoxVnc),
+    /// An ESXi host's VNC websocket for one VM, through its API.
+    EsxiWebMks(EsxiWebMks),
+}
+
+/// An ESXi host's VNC websocket for one VM (its `webmks` ticket), opened for one session: connect
+/// to `websocket` (its certificate pinned, not chain-verified, when `insecure`), then speak VNC
+/// with no password (the ticket in the URL is the sign-in). The URL is a [`SecretValue`]: never
+/// print or log it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EsxiWebMks {
+    /// `wss://<host>[:<port>]/ticket/<ticket>`: it holds the ticket.
+    pub websocket: SecretValue,
+    /// The ticket (in the URL).
+    pub ticket: SecretValue,
+    /// The host's certificate is trusted by the SHA-256 fingerprint the run pins
+    /// (`ESXI_TLS_FINGERPRINT`, a self-signed one), not by a trusted authority's chain: the
+    /// websocket's client checks it by the same pin.
+    pub insecure: bool,
 }
 
 /// Proxmox VE's VNC websocket for one VM, opened for one session: connect to `websocket` with

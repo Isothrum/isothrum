@@ -16,7 +16,32 @@ pub(crate) struct Resource {
     pub(crate) tainted: bool,
     /// What its attributes say of the VM it is, when it is one.
     pub(crate) vm: VmFacts,
+    /// What its attributes say of the container service it is, when it is one
+    /// ([`SERVICE_TYPES`]).
+    pub(crate) service: Option<ServiceFacts>,
 }
+
+/// What a container service's attributes say of it: where it runs, and whether a command can be
+/// run in its container.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ServiceFacts {
+    /// An ECS service's cluster, as the provider writes it (`cluster`: its ARN, or its name).
+    pub(crate) cluster: Option<String>,
+    /// A container app's resource group (`resource_group_name`).
+    pub(crate) group: Option<String>,
+    /// Its name (`name`).
+    pub(crate) name: Option<String>,
+    /// A command can be run in its container: an ECS service's tasks take ECS Exec
+    /// (`enable_execute_command`), a container app's replicas always do, a Cloud Run service's
+    /// never.
+    pub(crate) exec: bool,
+    /// How many tasks it keeps running (`desired_count`): none runs at 0.
+    pub(crate) desired: Option<u64>,
+}
+
+/// The resource types that are a container service, each machine its running container: an ECS
+/// service's task, a container app's replica, a Cloud Run service's instance.
+pub(crate) const SERVICE_TYPES: [&str; 3] = ["aws_ecs_service", "azurerm_container_app", "google_cloud_run_v2_service"];
 
 /// What a VM resource's attributes say of it, read by the names the providers give them; each
 /// none where its provider writes no such attribute.
@@ -187,6 +212,22 @@ impl Attributes {
         }
     }
 
+    /// What they say of the container service, a resource of type `kind`: none unless it is one
+    /// ([`SERVICE_TYPES`]).
+    fn service(&self, kind: &str) -> Option<ServiceFacts> {
+        SERVICE_TYPES.contains(&kind).then(|| ServiceFacts {
+            cluster: scalar(self.rest.get("cluster")),
+            group: scalar(self.rest.get("resource_group_name")),
+            name: scalar(self.rest.get("name")),
+            exec: match kind {
+                "azurerm_container_app" => true,
+                "aws_ecs_service" => self.shaped::<bool>("enable_execute_command").unwrap_or(false),
+                _ => false,
+            },
+            desired: self.shaped::<u64>("desired_count"),
+        })
+    }
+
     /// Whether its settings or its guest OS say Windows.
     fn says_windows(&self) -> bool {
         #[derive(Deserialize)]
@@ -271,12 +312,14 @@ pub(crate) fn shown(json: &str) -> Result<Shown, String> {
                         _ => None,
                     });
                     let vm = r.values.as_ref().map(|v| v.vm(&r.kind)).unwrap_or_default();
+                    let service = r.values.as_ref().and_then(|v| v.service(&r.kind));
                     out.managed.push(Resource {
                         address: r.address,
                         kind: r.kind,
                         id,
                         tainted: r.tainted,
                         vm,
+                        service,
                     });
                 }
                 "data" => {
