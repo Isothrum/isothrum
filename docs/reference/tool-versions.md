@@ -8,7 +8,7 @@ reads is used, its minimum unchecked, with a warning.
 | Tool | Minimum | Used by | Probe |
 |---|---|---|---|
 | Docker Engine | any that answers | Compose projects; Terraform from its image on macOS | `docker info` |
-| Docker Compose | 2.17.0 | Compose projects | `docker compose version --short` |
+| Docker Compose | 2.20.0 | Compose projects | `docker compose version --short` |
 | Vagrant | 2.4.0 | Vagrantfiles | `vagrant --version` |
 | VirtualBox, VMware Desktop, Parallels, libvirt, QEMU | any that answers | Vagrant, with that provider | each one's own command (`VBoxManage --version`, `vmrun list`, ...) |
 | Terraform | 1.6.0 | Terraform modules | `terraform version` |

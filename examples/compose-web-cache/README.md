@@ -4,7 +4,7 @@
 server published on this computer's loopback, and `cache`, a Redis server that publishes nothing.
 `docker compose up` runs it as it is; Isothrum runs it too, with nothing added to the folder.
 
-Needs Docker with Compose 2.17.0 or later (`docker compose version`).
+Needs Docker with Compose 2.20.0 or later (`docker compose version`).
 
 ## Bring it up
 

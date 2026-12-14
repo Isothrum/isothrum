@@ -44,7 +44,7 @@ As a library: `cargo add isothrum-runner` ([crate README](crates/isothrum-runner
 
 The tool of each project you run ([supported tool versions](docs/reference/tool-versions.md)):
 
-- Docker with Compose 2.17.0 or later, for Compose projects;
+- Docker with Compose 2.20.0 or later, for Compose projects;
 - Vagrant 2.4.0 or later and a hypervisor (VirtualBox, VMware, Hyper-V, Parallels, libvirt, QEMU,
   UTM), for Vagrant projects;
 - Terraform 1.6.0 or later, for Terraform modules;
