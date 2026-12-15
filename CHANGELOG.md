@@ -9,6 +9,8 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.2.0] — 2026-12-15
+
 ### Changed
 
 - **A Compose start waits for the set-up jobs nothing running waits for, after the rest, with
