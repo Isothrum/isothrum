@@ -121,9 +121,61 @@ impl Compose {
         };
         let mut call = cx.call(UP_LIMIT);
         call.sink = &sink;
-        self.up_watched(cx, &call, step, how).await?;
+        // A whole start that waits: the set-up jobs nothing running waits for (labelled
+        // `isothrum.job`) start once the rest is up, then are waited for, as `up --wait` fails
+        // when one exits, even with 0.
+        let started = if how.wait && how.services.is_empty() {
+            checked(cx, compose::started(&cx.read(READ_LIMIT), &Self::project(cx)).await, |e| {
+                engine_error("services", e)
+            })
+            .await?
+        } else {
+            compose::Started::default()
+        };
+        if started.jobs.is_empty() {
+            self.up_watched(cx, &call, step, how).await?;
+        } else {
+            let first = Up {
+                services: &started.rest,
+                ..how.clone()
+            };
+            self.up_watched(cx, &call, step, &first).await?;
+            let jobs = Up {
+                services: &started.jobs,
+                wait: false,
+                remove_orphans: false,
+                no_deps: true,
+                existing: if how.existing == Existing::Kept { Existing::Kept } else { Existing::Remade },
+            };
+            let project = Self::project(cx);
+            checked(cx, compose::up(&call, &project, &jobs).await, |e| up_error(step, e)).await?;
+            let waited = match compose::wait(&call, &project, &started.jobs).await {
+                Err(CliError::Failed { tool, .. }) => Err(CliError::Failed {
+                    tool,
+                    failure: Failure::Other(self.jobs_failed(cx, &started.jobs).await),
+                }),
+                other => other,
+            };
+            checked(cx, waited, |e| up_error(step, e)).await?;
+        }
         cx.steps.end(true);
         Ok(())
+    }
+
+    /// Which of `jobs` failed, and how, for a `wait` that said only a container's id.
+    async fn jobs_failed(&self, cx: &ToolCx<'_>, jobs: &[String]) -> String {
+        let failed: Vec<String> = compose::ps(&cx.read(READ_LIMIT), &Self::project(cx))
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|c| c.failed() && jobs.iter().any(|j| j == c.service()))
+            .map(|c| format!("{} exited with code {}", c.service(), c.exit_code()))
+            .collect();
+        if failed.is_empty() {
+            format!("a set-up job failed ({})", jobs.join(", "))
+        } else {
+            format!("set-up job {}", failed.join(", "))
+        }
     }
 
     /// [`Compose::up_recovering`]'s calls, through `call`.

@@ -70,6 +70,16 @@ impl Container {
         &self.service
     }
 
+    /// Whether it ended with a failure: exited, other than 0.
+    pub(crate) fn failed(&self) -> bool {
+        self.state == "exited" && self.exit_code != 0
+    }
+
+    /// The code it exited with (0 while it runs).
+    pub(crate) fn exit_code(&self) -> i32 {
+        self.exit_code
+    }
+
     /// Whether it is paused (`compose pause`): what a resume unpauses.
     pub(crate) fn is_paused(&self) -> bool {
         self.state == "paused"
