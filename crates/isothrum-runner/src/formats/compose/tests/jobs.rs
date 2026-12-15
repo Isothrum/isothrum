@@ -11,13 +11,16 @@ const UP_REST: &str = "docker compose -p stack -f * up --detach --wait --remove-
 const UP_JOB: &str = "docker compose -p stack -f * up --detach --no-deps seed";
 const WAIT_JOB: &str = "docker compose -p stack -f * wait seed";
 
+/// A start's script: its pull allowed, its config `config`.
+fn reading(config: &str) -> crate::process::fake::Script {
+    FakeProcesses::script().allow(PULL, Reply::ok("")).expect(CONFIG, Reply::ok(config))
+}
+
 #[tokio::test]
 async fn the_jobs_start_once_the_rest_is_up_then_are_waited_for() {
     let (_dir, project) = folder();
     let run = run();
-    let fake = FakeProcesses::script()
-        .allow(PULL, Reply::ok(""))
-        .expect(CONFIG, Reply::ok(WITH_A_JOB))
+    let fake = reading(WITH_A_JOB)
         .expect_times(UP_REST, 1, Reply::ok(""))
         .expect_times(UP_JOB, 1, Reply::ok(""))
         .expect_times(WAIT_JOB, 1, Reply::ok("container \"abc\" exited with status code 0\n"))
@@ -32,9 +35,7 @@ async fn the_jobs_start_once_the_rest_is_up_then_are_waited_for() {
 async fn a_job_that_fails_fails_the_start() {
     let (_dir, project) = folder();
     let run = run();
-    let fake = FakeProcesses::script()
-        .allow(PULL, Reply::ok(""))
-        .expect(CONFIG, Reply::ok(WITH_A_JOB))
+    let fake = reading(WITH_A_JOB)
         .expect(UP_REST, Reply::ok(""))
         .expect(UP_JOB, Reply::ok(""))
         .expect(WAIT_JOB, Reply::fail(3, "container \"abc\" exited with status code 3\n"))
@@ -56,10 +57,6 @@ async fn a_job_that_fails_fails_the_start() {
 async fn without_a_job_the_start_is_the_one_up() {
     let (_dir, project) = folder();
     let run = run();
-    let fake = FakeProcesses::script()
-        .allow(PULL, Reply::ok(""))
-        .expect(CONFIG, Reply::ok(NO_PORTS))
-        .expect_times(UP, 1, Reply::ok(""))
-        .build();
+    let fake = reading(NO_PORTS).expect_times(UP, 1, Reply::ok("")).build();
     Compose.up(&cx(&project, &run, &fake)).await.expect("up");
 }
