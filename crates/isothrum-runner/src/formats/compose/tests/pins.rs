@@ -15,6 +15,8 @@ const CONFIG_PORTS: &str = include_str!("../../../tool_output/fixtures/compose/5
 
 /// The `up` of a run with its override: the project's file, then the run's.
 const UP_PINNED: &str = "docker compose -p stack -f * -f * up --detach --wait --remove-orphans --build";
+/// The config a whole start reads with its override, for the jobs it starts after the rest.
+const CONFIG_PINNED: &str = "docker compose -p stack -f * -f * config --format json";
 /// The pull a start makes first, the pins written.
 const PULL_PINNED: &str = "docker compose -p stack -f * -f * pull --ignore-buildable";
 
@@ -81,6 +83,7 @@ async fn ephemeral_publishes_are_pinned_at_the_first_up_kept_by_an_update_and_dr
     let (_dir, project, run, state, picks) = bench();
     let first = FakeProcesses::script()
         .expect(CONFIG, Reply::ok(CONFIG_PORTS))
+        .expect(CONFIG_PINNED, Reply::ok(CONFIG_PORTS))
         .expect(UP_PINNED, Reply::ok(""))
         .allow(PULL_PINNED, Reply::ok(""))
         .build();
@@ -99,6 +102,7 @@ async fn ephemeral_publishes_are_pinned_at_the_first_up_kept_by_an_update_and_dr
 
     let update = FakeProcesses::script()
         .expect(CONFIG, Reply::ok(&with_api()))
+        .expect(CONFIG_PINNED, Reply::ok(&with_api()))
         .expect(UP_PINNED, Reply::ok(""))
         .allow(PULL_PINNED, Reply::ok(""))
         .expect("docker compose -p stack -f * -f * config --services", Reply::ok("web\napi\n"))
@@ -137,6 +141,7 @@ async fn an_attached_services_ephemeral_port_is_pinned_kept_by_a_start_and_dropp
         .expect_times(CONFIG, 2, Reply::ok(NO_PORTS))
         .expect_times(&attached, 2, Reply::ok(toolbox))
         .expect("docker compose -p stack -f * -f * up --detach --wait --build toolbox", Reply::ok(""))
+        .expect(CONFIG_PINNED, Reply::ok(NO_PORTS))
         .expect(UP_PINNED, Reply::ok(""))
         .allow(PULL_PINNED, Reply::ok(""))
         .expect("docker compose -p stack -f * -f * rm --stop --force --volumes toolbox", Reply::ok(""))

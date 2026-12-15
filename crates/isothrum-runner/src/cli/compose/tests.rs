@@ -147,6 +147,25 @@ async fn a_build_up_asks_compose_to_build_before_it_starts() {
 }
 
 #[tokio::test]
+async fn jobs_start_on_their_own_then_compose_waits_for_them() {
+    let fake = FakeProcesses::script()
+        .expect("docker compose -p stack -f compose.yaml up --detach --no-deps", Reply::ok(""))
+        .expect("docker compose -p stack -f compose.yaml wait", Reply::ok(""))
+        .build();
+    let files = [PathBuf::from("compose.yaml")];
+    let jobs = ["seed".to_owned(), "prime".to_owned()];
+    let how = Up {
+        services: &jobs,
+        no_deps: true,
+        ..Up::default()
+    };
+    up(&testing::call(&fake), &stack(&files, &[]), &how).await.expect("up");
+    wait(&testing::call(&fake), &stack(&files, &[]), &jobs).await.expect("wait");
+    let made: Vec<Vec<String>> = fake.made("docker compose").into_iter().map(|c| c.args[5..].to_vec()).collect();
+    assert_eq!(made, [vec!["up", "--detach", "--no-deps", "seed", "prime"], vec!["wait", "seed", "prime"]]);
+}
+
+#[tokio::test]
 async fn a_ps_listing_that_isnt_json_containers_is_unexpected_never_empty() {
     let fake = FakeProcesses::script()
         .expect(
@@ -182,8 +201,8 @@ fn a_console_execs_with_a_terminal_and_a_command_without_one() {
 }
 
 #[tokio::test]
-async fn a_compose_older_than_2_17_is_too_old_and_one_saying_no_version_is_used_unchecked() {
-    for (said, too_old) in [("2.29.7\n", false), ("v2.17.0", false), ("2.16.9-desktop.1", true)] {
+async fn a_compose_older_than_2_20_is_too_old_and_one_saying_no_version_is_used_unchecked() {
+    for (said, too_old) in [("2.29.7\n", false), ("v2.20.0", false), ("2.19.1-desktop.1", true)] {
         let fake = FakeProcesses::script().expect("docker compose version --short", Reply::ok(said)).build();
         let read = version(&testing::call(&fake)).await;
         if too_old {

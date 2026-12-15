@@ -11,6 +11,13 @@ keeps the run's state. What Isothrum is for, and what stays out of it:
 The project holds what its tool reads: the services or machines, the module's variables and
 outputs. It never holds a secret's value.
 
+A Compose project may label a one-shot service no running service waits for (a set-up job)
+`isothrum.job: "true"`. Compose's `up --wait` fails when such a service exits, even with 0, so a
+start brings the other services up and waits for them, then starts the labelled ones on their own
+(`up --no-deps`) and waits for them to end (`wait`, Compose 2.20 or later): one that exits other
+than 0 fails the start, named. Without the label the start is the one `up --wait`. The same three
+commands start the project with `docker compose` alone.
+
 The runner adds what only it can know: the run's name, key and private state, one operation per
 run at a time, the values of variables and secrets (delivered without a command line), and the
 event stream.

@@ -9,6 +9,19 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.2.0] — 2026-12-15
+
+### Changed
+
+- **A Compose start waits for the set-up jobs nothing running waits for, after the rest, with
+  Compose's own `wait`.** Compose's `up --wait` fails when a one-shot service nothing waits for
+  exits, even with 0. A project now labels such a service `isothrum.job: "true"`: a start that
+  waits (up, update, resume, reapply) reads the labels from `compose config`, runs `up --wait`
+  with the other services named, `up --no-deps` with the labelled ones, and `wait` on them. A job
+  that exits other than 0 fails the start, with its name and code. A project with no such label
+  starts with the one `up`, as before. Needs Docker Compose 2.20 or later (for `wait`), up from
+  2.17.
+
 ## [6.1.0] — 2026-12-10
 
 ### Added

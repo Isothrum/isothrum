@@ -10,7 +10,7 @@ of the three, and the files stay as they are.
 
 ## Before you start
 
-Docker running, with Compose 2.17.0 or later:
+Docker running, with Compose 2.20.0 or later:
 
 ```sh
 docker compose version

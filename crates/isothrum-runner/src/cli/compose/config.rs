@@ -28,6 +28,43 @@ struct Service {
     image: Option<String>,
     /// How it is built, for one that is (its image is then built, not pulled).
     build: Option<serde::de::IgnoredAny>,
+    /// Its labels ([`JOB_LABEL`] among them).
+    #[serde(default)]
+    labels: BTreeMap<String, String>,
+}
+
+/// `isothrum.job: "true"` marks a one-shot service no running service waits for (a set-up job):
+/// Compose's `up --wait` fails when such a one-shot exits, even with 0, so a start starts it
+/// after the rest is up, then waits for it to end with `wait`. A project's own convention for
+/// Isothrum, as any project's file may carry it.
+pub(crate) const JOB_LABEL: &str = "isothrum.job";
+
+/// The services a start starts, split by [`JOB_LABEL`].
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Started {
+    /// Those started and waited for first (the jobs they need start with them).
+    pub(crate) rest: Vec<String>,
+    /// The jobs started after them, then waited for.
+    pub(crate) jobs: Vec<String>,
+}
+
+/// The services `config` (what `config --format json` printed) starts, split by [`JOB_LABEL`].
+pub(crate) fn started_of(config: &str) -> Result<Started, String> {
+    let read: ComposeConfig = serde_json::from_str(config).map_err(|e| format!("not the config Compose prints: {e}"))?;
+    let (jobs, rest): (Vec<_>, Vec<_>) = read
+        .services
+        .into_iter()
+        .partition(|(_, svc)| svc.labels.get(JOB_LABEL).is_some_and(|v| v == "true"));
+    Ok(Started {
+        rest: rest.into_iter().map(|(n, _)| n).collect(),
+        jobs: jobs.into_iter().map(|(n, _)| n).collect(),
+    })
+}
+
+/// The services `project` starts, split by [`JOB_LABEL`].
+pub(crate) async fn started(call: &Call<'_>, project: &Project<'_>) -> Result<Started, CliError<Failure>> {
+    let out = call.ok(TOOL, project.args(argv(["config", "--format", "json"])), Failure::of).await?;
+    started_of(&out.stdout.join("\n")).map_err(|what| CliError::Unexpected { tool: TOOL, what })
 }
 
 /// A published port as the config writes it (numbers, or strings holding them).
@@ -254,6 +291,20 @@ mod tests {
         let config = r#"{"services": {"web": {}, "routes": {"network_mode": "service:web"}, "tools": {"network_mode": "host"}, "old": {"network_mode": "container:abc"}}}"#;
         let hosts = namespace_hosts_of(config).expect("read");
         assert_eq!(hosts.into_iter().collect::<Vec<_>>(), [("routes".to_owned(), "web".to_owned())]);
+    }
+
+    #[test]
+    fn the_jobs_a_project_labels_start_after_the_rest_and_nothing_else_is_one() {
+        let config = r#"{"services": {"web": {"labels": {"com.example.tier": "front"}}, "db": {},
+            "seed": {"labels": {"isothrum.job": "true"}}, "migrate": {"labels": {"isothrum.job": "false"}}}}"#;
+        assert_eq!(
+            started_of(config).expect("read"),
+            Started {
+                rest: vec!["db".to_owned(), "migrate".to_owned(), "web".to_owned()],
+                jobs: vec!["seed".to_owned()],
+            }
+        );
+        assert_eq!(started_of(r#"{"services": {"web": {}}}"#).expect("read").jobs, Vec::<String>::new());
     }
 
     #[test]

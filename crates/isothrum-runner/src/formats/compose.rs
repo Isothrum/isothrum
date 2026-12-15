@@ -25,6 +25,7 @@
 
 mod failures;
 mod fetched;
+mod jobs;
 mod namespaces;
 mod pins;
 mod progress;
@@ -121,7 +122,23 @@ impl Compose {
         };
         let mut call = cx.call(UP_LIMIT);
         call.sink = &sink;
-        self.up_watched(cx, &call, step, how).await?;
+        // A whole start that waits: the set-up jobs nothing running waits for start after the
+        // rest, then are waited for ([`jobs`]).
+        let started = if how.wait && how.services.is_empty() {
+            jobs::started(cx, &Self::project(cx)).await?
+        } else {
+            compose::Started::default()
+        };
+        if started.jobs.is_empty() {
+            self.up_watched(cx, &call, step, how).await?;
+        } else {
+            let first = Up {
+                services: &started.rest,
+                ..how.clone()
+            };
+            self.up_watched(cx, &call, step, &first).await?;
+            jobs::run(cx, &call, step, how, &started.jobs).await?;
+        }
         cx.steps.end(true);
         Ok(())
     }

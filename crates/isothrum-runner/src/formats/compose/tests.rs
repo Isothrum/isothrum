@@ -1,5 +1,6 @@
 mod contract;
 mod engine;
+mod jobs;
 mod namespaces;
 mod pins;
 mod pulls;

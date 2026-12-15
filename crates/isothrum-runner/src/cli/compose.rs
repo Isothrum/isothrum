@@ -13,7 +13,7 @@ const TOOL: &str = "docker";
 mod config;
 mod ps;
 
-pub(crate) use config::{ConfigPort, images, namespace_hosts, pins_override, ports as config_ports};
+pub(crate) use config::{ConfigPort, Started, images, namespace_hosts, pins_override, ports as config_ports, started};
 pub(crate) use ps::Container;
 
 /// A failed Compose call, as far as a driver acts on it.
@@ -205,6 +205,8 @@ pub(crate) struct Up<'a> {
     pub(crate) remove_orphans: bool,
     /// What becomes of the containers that exist, and of the images they run.
     pub(crate) existing: Existing,
+    /// `--no-deps`: the services named only, not what they depend on.
+    pub(crate) no_deps: bool,
 }
 
 /// What an `up` does with what an earlier one made.
@@ -230,12 +232,22 @@ pub(crate) async fn up(call: &Call<'_>, project: &Project<'_>, how: &Up<'_>) -> 
     if how.remove_orphans {
         rest.push("--remove-orphans".into());
     }
+    if how.no_deps {
+        rest.push("--no-deps".into());
+    }
     match how.existing {
         Existing::Remade => {}
         Existing::Rebuilt => rest.push("--build".into()),
         Existing::Kept => rest.push("--no-recreate".into()),
     }
     rest.extend(how.services.iter().cloned());
+    call.ok(TOOL, project.args(rest), Failure::of).await.map(drop)
+}
+
+/// `wait`: until each of `services` stopped, failing when one exited other than 0.
+pub(crate) async fn wait(call: &Call<'_>, project: &Project<'_>, services: &[String]) -> Result<(), CliError<Failure>> {
+    let mut rest = argv(["wait"]);
+    rest.extend(services.iter().cloned());
     call.ok(TOOL, project.args(rest), Failure::of).await.map(drop)
 }
 
@@ -309,7 +321,7 @@ pub(crate) async fn engine_answers(call: &Call<'_>) -> bool {
 
 /// The oldest Compose the adapter drives (`ps --format json` one object per line from 2.21 is
 /// read too, `--wait` and profiles need 2.17).
-pub(crate) const MIN_VERSION: &str = "2.17.0";
+pub(crate) const MIN_VERSION: &str = "2.20.0";
 
 /// `compose version --short`, checked against [`MIN_VERSION`].
 pub(crate) async fn version(call: &Call<'_>) -> Result<Option<crate::project::platform::Version>, CliError<Failure>> {
