@@ -436,20 +436,37 @@ mod tests {
         );
     }
 
+    /// A fake whose `vagrant up` prints `out`, a line every 40 seconds.
+    fn up_printing(out: &str) -> FakeProcesses {
+        FakeProcesses::script()
+            .expect("vagrant up", Reply::ok(out).paced(Duration::from_secs(40)))
+            .build()
+    }
+
+    /// `n` distinct lines, each progress.
+    fn steps(n: usize) -> String {
+        (1..=n).map(|n| format!("TASK [step {n}]")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// A call through `fake` watched for progress (a minute's idle), its ceiling `limit_s`.
+    fn watched(fake: &FakeProcesses, limit_s: u64) -> Call<'_> {
+        Call {
+            idle: Some(Duration::from_secs(60)),
+            limit: Duration::from_secs(limit_s),
+            ..testing::call(fake)
+        }
+    }
+
     /// A call watched for progress (`idle`) runs past its idle for as long as it prints new lines,
     /// to its end: a set-up longer than an hour that keeps going.
     #[tokio::test(start_paused = true)]
     async fn a_watched_tool_printing_new_lines_runs_past_its_idle() {
-        let lines: Vec<String> = (1..=10).map(|n| format!("TASK [step {n}]")).collect();
-        let busy = Reply::ok(&lines.join("\n")).paced(Duration::from_secs(40));
-        let fake = FakeProcesses::script().expect("vagrant up", busy).build();
-        let call = Call {
-            idle: Some(Duration::from_secs(60)),
-            limit: Duration::from_secs(600),
-            ..testing::call(&fake)
-        };
+        let fake = up_printing(&steps(10));
         let started = tokio::time::Instant::now();
-        call.ok::<String>("vagrant", argv(["up"]), |_| String::new()).await.expect("it ends on its own");
+        watched(&fake, 600)
+            .ok::<String>("vagrant", argv(["up"]), |_| String::new())
+            .await
+            .expect("it ends on its own");
         assert!(started.elapsed() >= Duration::from_secs(400), "{:?}", started.elapsed());
     }
 
@@ -457,16 +474,8 @@ mod tests {
     /// as such once its idle is up, keeping its last line.
     #[tokio::test(start_paused = true)]
     async fn a_watched_tool_repeating_itself_is_ended_as_making_no_progress() {
-        let waiting = vec!["Waiting for machine to boot"; 20].join("\n");
-        let fake = FakeProcesses::script()
-            .expect("vagrant up", Reply::ok(&waiting).paced(Duration::from_secs(40)))
-            .build();
-        let call = Call {
-            idle: Some(Duration::from_secs(60)),
-            limit: Duration::from_secs(3600),
-            ..testing::call(&fake)
-        };
-        let e = call.run::<String>("vagrant", argv(["up"])).await.unwrap_err();
+        let fake = up_printing(&vec!["Waiting for machine to boot"; 20].join("\n"));
+        let e = watched(&fake, 3600).run::<String>("vagrant", argv(["up"])).await.unwrap_err();
         assert!(
             matches!(&e, CliError::NoProgress { tool: "vagrant", after_s: 60, last_line: Some(l) } if l == "Waiting for machine to boot"),
             "{e:?}"
@@ -476,16 +485,8 @@ mod tests {
     /// A watched call still making progress stops at its limit, its ceiling.
     #[tokio::test(start_paused = true)]
     async fn a_watched_tool_still_making_progress_stops_at_its_ceiling() {
-        let lines: Vec<String> = (1..=20).map(|n| format!("TASK [step {n}]")).collect();
-        let fake = FakeProcesses::script()
-            .expect("vagrant up", Reply::ok(&lines.join("\n")).paced(Duration::from_secs(40)))
-            .build();
-        let call = Call {
-            idle: Some(Duration::from_secs(60)),
-            limit: Duration::from_secs(300),
-            ..testing::call(&fake)
-        };
-        let e = call.run::<String>("vagrant", argv(["up"])).await.unwrap_err();
+        let fake = up_printing(&steps(20));
+        let e = watched(&fake, 300).run::<String>("vagrant", argv(["up"])).await.unwrap_err();
         assert!(
             matches!(
                 &e,
