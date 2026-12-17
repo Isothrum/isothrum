@@ -69,8 +69,18 @@ use crate::state::{Park, RunState};
 use crate::status::MachineState;
 use crate::store::{Lifetime, ResourceKind};
 
-/// How long an `up` may take: boxes fetched, every VM booted and provisioned.
-const UP_LIMIT: Duration = Duration::from_secs(3600);
+/// How long an `up` or a `provision` may go without progress (a line Vagrant, or the set-up it
+/// runs, didn't just print) before it is stopped: a stuck boot or set-up. A long one that keeps
+/// printing runs on, to [`UP_CEILING`]: building an Active Directory forest with Ansible takes
+/// more than an hour.
+const UP_IDLE: Duration = Duration::from_secs(3600);
+
+/// The most an `up` or a `provision` may run, progress or not: boxes fetched, every VM booted and
+/// provisioned. The ceiling of a step that keeps making progress.
+const UP_CEILING: Duration = Duration::from_secs(6 * 3600);
+
+/// How long saving a VM as a box may take: halting it and exporting its whole disk.
+const PACKAGE_LIMIT: Duration = Duration::from_secs(3600);
 
 /// How long a lifecycle call that makes nothing may take (halt, suspend, destroy).
 const CALL_LIMIT: Duration = Duration::from_secs(900);
@@ -122,7 +132,11 @@ impl Vagrant {
             Verb::Halt | Verb::Suspend | Verb::Destroy => Rerun::Converges,
             Verb::Provision => Rerun::Repeats,
         };
-        let call = call(cx, limit);
+        // A provision is a set-up: watched for progress, to its ceiling.
+        let call = Call {
+            idle: (verb == Verb::Provision).then_some(UP_IDLE),
+            ..call(cx, limit)
+        };
         retrying(cx.warn, verb_word(verb), rerun, PATIENCE, || vagrant::act(&call, verb, machines)).await
     }
 
@@ -253,7 +267,7 @@ impl FormatDriver for Vagrant {
             }
         }
         if !change.changed.is_empty() {
-            self.act(cx, Verb::Provision, &change.changed, UP_LIMIT)
+            self.act(cx, Verb::Provision, &change.changed, UP_CEILING)
                 .await
                 .map_err(|e| vagrant_error(cx, "reapply", e))?;
         }
@@ -297,8 +311,7 @@ impl FormatDriver for Vagrant {
 
     async fn package(&self, cx: &ToolCx<'_>, machine: &str, output: &std::path::Path) -> Result<()> {
         asked(cx)?;
-        // Halting and exporting a whole disk: as long as a start may take.
-        vagrant::package(&call(cx, UP_LIMIT), machine, output)
+        vagrant::package(&call(cx, PACKAGE_LIMIT), machine, output)
             .await
             .map_err(|e| vagrant_error(cx, "package", e))
     }

@@ -2,8 +2,8 @@
 //! recovery of a name an earlier VM holds.
 
 use super::{
-    Call, CliError, Failure, PATIENCE, Provider, Provision, Rerun, Result, ToolCx, UP_LIMIT, Vagrant, booting, call, datastore, dot, fetched, passing,
-    progress, providers, retrying, vagrant, vagrant_error, vmnet,
+    Call, CliError, Failure, PATIENCE, Provider, Provision, Rerun, Result, ToolCx, UP_CEILING, UP_IDLE, Vagrant, booting, call, datastore, dot, fetched,
+    passing, progress, providers, retrying, vagrant, vagrant_error, vmnet,
 };
 
 /// How a start's `up` provisions: as Vagrant does by default on a run with no VM yet, and
@@ -33,7 +33,8 @@ impl Vagrant {
         };
         let mut asked = Call {
             sink: &sink,
-            ..call(cx, UP_LIMIT)
+            idle: Some(UP_IDLE),
+            ..call(cx, UP_CEILING)
         };
         asked.env.extend(datastore::picked(cx).await);
         let call = &asked;

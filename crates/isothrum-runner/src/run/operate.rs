@@ -157,6 +157,7 @@ impl Running<'_> {
             cwd: None,
             env: Vec::new(),
             limit: HOLDER_LOOKUP,
+            idle: None,
             sink: &crate::formats::discard,
             host_env: &self.runner.config.host_env,
         };
