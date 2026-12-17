@@ -38,8 +38,13 @@ pub(crate) struct Call<'a> {
     pub(crate) cwd: Option<PathBuf>,
     /// Variables added to its environment.
     pub(crate) env: Vec<(String, String)>,
-    /// How long it may run before it is ended.
+    /// How long it may run before it is ended: with `idle`, its ceiling.
     pub(crate) limit: Duration,
+    /// How long it may go without progress before it is ended ([`CliError::NoProgress`]), when it
+    /// is watched for it: progress is a line it prints that isn't blank and isn't one of the last
+    /// distinct lines it printed ([`Progress`]). A long set-up that keeps printing runs on, to
+    /// `limit`.
+    pub(crate) idle: Option<Duration>,
     /// Each line it prints, as it prints it.
     pub(crate) sink: &'a (dyn Fn(Stream, &str) + Send + Sync),
     /// Where an app installs a tool that isn't on `PATH` ([`installed`]).
@@ -82,6 +87,16 @@ pub(crate) enum CliError<F: Display> {
         /// The tool.
         tool: &'static str,
         /// The stall limit, in seconds.
+        after_s: u64,
+        /// The last line it printed, kept; none when it printed none.
+        last_line: Option<String>,
+    },
+    /// It printed no new line for the call's `idle` (its progress stopped), and was ended.
+    #[error("`{tool}` showed no progress for {after_s}s and was stopped")]
+    NoProgress {
+        /// The tool.
+        tool: &'static str,
+        /// The call's `idle`, in seconds.
         after_s: u64,
         /// The last line it printed, kept; none when it printed none.
         last_line: Option<String>,
@@ -153,39 +168,52 @@ impl Call<'_> {
         }
     }
 
-    /// Runs `spec` once, as [`Call::run_spec`] does.
+    /// Runs `spec` once, as [`Call::run_spec`] does: watched for progress when the call has an
+    /// `idle`.
     async fn run_once<F: Display>(&self, tool: &'static str, spec: &ProcessSpec) -> Result<Captured, CliError<F>> {
-        self.run_watched(tool, spec, None).await
+        self.run_watched(tool, spec, self.idle.map_or(Watch::Limit, Watch::Progress)).await
     }
 
-    /// [`Call::run_once`], ended as stalled once the tool printed nothing for `stall`: its
-    /// progress is its lines.
-    async fn run_watched<F: Display>(&self, tool: &'static str, spec: &ProcessSpec, stall: Option<Duration>) -> Result<Captured, CliError<F>> {
-        let last: std::sync::Mutex<(Option<String>, tokio::time::Instant)> = std::sync::Mutex::new((None, tokio::time::Instant::now()));
-        let kept = || last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.clone();
+    /// [`Call::run_once`], also ended once it is stuck as `watch` reads it.
+    async fn run_watched<F: Display>(&self, tool: &'static str, spec: &ProcessSpec, watch: Watch) -> Result<Captured, CliError<F>> {
+        let last = std::sync::Mutex::new(Seen {
+            line: None,
+            moved: tokio::time::Instant::now(),
+            progress: Progress::default(),
+        });
+        let lock = || last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let kept = || lock().line.clone();
         let mut echo = |stream: Stream, line: &str| {
             if !line.trim().is_empty() {
-                *last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (Some(crate::error::kept_line(line.trim_end())), tokio::time::Instant::now());
+                let mut seen = lock();
+                seen.line = Some(crate::error::kept_line(line.trim_end()));
+                // A download's any line moves it; a set-up's only a line it didn't just print.
+                if matches!(watch, Watch::Silence(_)) || seen.progress.is_new(line.trim()) {
+                    seen.moved = tokio::time::Instant::now();
+                }
             }
             (self.sink)(stream, line);
         };
-        let watch = async {
-            let Some(stall) = stall else { return std::future::pending().await };
+        let stuck = async {
+            let (Watch::Silence(after) | Watch::Progress(after)) = watch else {
+                return std::future::pending().await;
+            };
             loop {
-                let due = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1 + stall;
+                let due = lock().moved + after;
                 if tokio::time::Instant::now() >= due {
-                    return stall;
+                    return after;
                 }
                 tokio::time::sleep_until(due).await;
             }
         };
         let ran = tokio::select! {
             ran = tokio::time::timeout(self.limit, capture_echoing(self.runner, spec, &mut echo)) => ran,
-            after = watch => {
-                return Err(CliError::Stalled {
-                    tool,
-                    after_s: after.as_secs(),
-                    last_line: kept(),
+            after = stuck => {
+                let (after_s, last_line) = (after.as_secs(), kept());
+                return Err(if matches!(watch, Watch::Progress(_)) {
+                    CliError::NoProgress { tool, after_s, last_line }
+                } else {
+                    CliError::Stalled { tool, after_s, last_line }
                 });
             }
         };
@@ -211,7 +239,7 @@ impl Call<'_> {
         stall: Duration,
         failure_of: impl FnOnce(&Captured) -> F,
     ) -> Result<Captured, CliError<F>> {
-        let out = self.run_watched(tool, &self.spec(tool, args), Some(stall)).await?;
+        let out = self.run_watched(tool, &self.spec(tool, args), Watch::Silence(stall)).await?;
         if out.success() {
             Ok(out)
         } else {
@@ -233,6 +261,53 @@ impl Call<'_> {
                 failure: failure_of(&out),
             })
         }
+    }
+}
+
+/// How a call is watched for being stuck, besides its limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Watch {
+    /// Not watched: only its limit ends it.
+    Limit,
+    /// Ended as [`CliError::Stalled`] once it printed nothing for this long (a download: its
+    /// progress is any line).
+    Silence(Duration),
+    /// Ended as [`CliError::NoProgress`] once it printed no new line for this long ([`Progress`]).
+    Progress(Duration),
+}
+
+/// What a watched call printed last, and when it last moved.
+struct Seen {
+    /// Its last line that isn't blank, kept.
+    line: Option<String>,
+    /// When it last made progress (its start, until it does).
+    moved: tokio::time::Instant,
+    /// The lines it printed last.
+    progress: Progress,
+}
+
+/// The last distinct lines a call printed: a line among them is no progress (a tool waiting in a
+/// loop that prints the same `Waiting for machine to boot` makes none).
+#[derive(Debug, Default)]
+struct Progress {
+    /// The last distinct lines, oldest first.
+    recent: std::collections::VecDeque<String>,
+}
+
+impl Progress {
+    /// How many distinct lines are remembered.
+    const KEPT: usize = 8;
+
+    /// Whether `line` (not blank) is progress: not one of the last distinct lines. Remembered.
+    fn is_new(&mut self, line: &str) -> bool {
+        if self.recent.iter().any(|l| l == line) {
+            return false;
+        }
+        if self.recent.len() == Self::KEPT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(line.to_owned());
+        true
     }
 }
 
@@ -322,6 +397,7 @@ pub(crate) mod testing {
             cwd: None,
             env: Vec::new(),
             limit: Duration::from_secs(60),
+            idle: None,
             sink: &quiet,
             host_env: &crate::host_env::EMPTY,
         }
@@ -358,5 +434,83 @@ mod tests {
             matches!(&e, CliError::TimedOut { tool: "vagrant", limit_s: 60, last_line: Some(l) } if l == "Waiting for machine to boot"),
             "{e:?}"
         );
+    }
+
+    /// A fake whose `vagrant up` prints `out`, a line every 40 seconds.
+    fn up_printing(out: &str) -> FakeProcesses {
+        FakeProcesses::script()
+            .expect("vagrant up", Reply::ok(out).paced(Duration::from_secs(40)))
+            .build()
+    }
+
+    /// `n` distinct lines, each progress.
+    fn steps(n: usize) -> String {
+        (1..=n).map(|n| format!("TASK [step {n}]")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// A call through `fake` watched for progress (a minute's idle), its ceiling `limit_s`.
+    fn watched(fake: &FakeProcesses, limit_s: u64) -> Call<'_> {
+        Call {
+            idle: Some(Duration::from_secs(60)),
+            limit: Duration::from_secs(limit_s),
+            ..testing::call(fake)
+        }
+    }
+
+    /// A call watched for progress (`idle`) runs past its idle for as long as it prints new lines,
+    /// to its end: a set-up longer than an hour that keeps going.
+    #[tokio::test(start_paused = true)]
+    async fn a_watched_tool_printing_new_lines_runs_past_its_idle() {
+        let fake = up_printing(&steps(10));
+        let started = tokio::time::Instant::now();
+        watched(&fake, 600)
+            .ok::<String>("vagrant", argv(["up"]), |_| String::new())
+            .await
+            .expect("it ends on its own");
+        assert!(started.elapsed() >= Duration::from_secs(400), "{:?}", started.elapsed());
+    }
+
+    /// A watched call that only prints again what it just printed makes no progress: it is ended
+    /// as such once its idle is up, keeping its last line.
+    #[tokio::test(start_paused = true)]
+    async fn a_watched_tool_repeating_itself_is_ended_as_making_no_progress() {
+        let fake = up_printing(&vec!["Waiting for machine to boot"; 20].join("\n"));
+        let e = watched(&fake, 3600).run::<String>("vagrant", argv(["up"])).await.unwrap_err();
+        assert!(
+            matches!(&e, CliError::NoProgress { tool: "vagrant", after_s: 60, last_line: Some(l) } if l == "Waiting for machine to boot"),
+            "{e:?}"
+        );
+    }
+
+    /// A watched call still making progress stops at its limit, its ceiling.
+    #[tokio::test(start_paused = true)]
+    async fn a_watched_tool_still_making_progress_stops_at_its_ceiling() {
+        let fake = up_printing(&steps(20));
+        let e = watched(&fake, 300).run::<String>("vagrant", argv(["up"])).await.unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                CliError::TimedOut {
+                    tool: "vagrant",
+                    limit_s: 300,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+    }
+
+    /// A line is progress unless it is one of the last distinct lines printed.
+    #[test]
+    fn progress_is_a_line_not_among_the_last_distinct_ones() {
+        let mut p = Progress::default();
+        assert!(p.is_new("a"));
+        assert!(!p.is_new("a"), "the same line again");
+        assert!(p.is_new("b"));
+        assert!(!p.is_new("a"), "a line printed among the last ones");
+        for n in 0..Progress::KEPT {
+            assert!(p.is_new(&n.to_string()));
+        }
+        assert!(p.is_new("a"), "a line printed long ago is progress again");
     }
 }

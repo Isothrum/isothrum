@@ -285,6 +285,7 @@ async fn run_events(call: &Call<'_>, args: Vec<String>, progress: &(dyn Fn(Apply
         cwd: call.cwd.clone(),
         env: call.env.clone(),
         limit: call.limit,
+        idle: call.idle,
         sink: &say,
         host_env: call.host_env,
     };

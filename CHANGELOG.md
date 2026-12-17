@@ -9,6 +9,17 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.2.1] — 2026-12-17
+
+### Fixed
+
+- **A Vagrant start runs as long as its set-up makes progress.** An `up` (and a `provision`) was
+  stopped after an hour however it was going, so a lab whose set-up takes longer (GOAD-Light: an
+  Active Directory forest, IIS and MSSQL built by Ansible, about 75 minutes) never started. It is
+  now stopped once it has gone an hour without progress (a line Vagrant or its provisioners print
+  that isn't one of the last they printed), a `timeout` whose detail is `no_progress` with its
+  last line, and at six hours whatever it does: the limits the documentation gave a step.
+
 ## [6.2.0] — 2026-12-15
 
 ### Changed

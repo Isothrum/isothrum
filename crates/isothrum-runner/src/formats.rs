@@ -131,6 +131,7 @@ impl ToolCx<'_> {
             cwd: Some(self.project.dir.clone()),
             env: self.env.clone(),
             limit,
+            idle: None,
             sink: self.sink,
             host_env: self.host_env,
         }
@@ -190,6 +191,10 @@ pub(crate) fn tool_error<F: std::fmt::Display>(step: &str, e: CliError<F>) -> Er
         CliError::TimedOut { limit_s, last_line, .. } => Error::Timeout {
             step,
             timed_out: TimedOut::Ceiling { after_s: limit_s, last_line },
+        },
+        CliError::NoProgress { after_s, last_line, .. } => Error::Timeout {
+            step,
+            timed_out: TimedOut::NoProgress { after_s, last_line },
         },
         // Only a download is watched for stalling, and the only one is an image pull.
         CliError::Stalled { after_s, last_line, .. } => Error::DownloadStalled {
