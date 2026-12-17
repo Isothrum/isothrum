@@ -1,6 +1,7 @@
 mod booting;
 mod commands;
 mod contract;
+mod long;
 mod needs;
 mod observe;
 mod passing;

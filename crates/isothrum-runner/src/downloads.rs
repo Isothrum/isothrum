@@ -269,6 +269,7 @@ impl Runner {
             cwd: Some(self.config.home.clone()),
             env: Vec::new(),
             limit: CALL_LIMIT,
+            idle: None,
             sink: &crate::formats::discard,
             host_env: &self.config.host_env,
         }

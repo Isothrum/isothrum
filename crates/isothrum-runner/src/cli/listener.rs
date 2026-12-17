@@ -21,6 +21,7 @@ pub async fn port_holder(processes: &dyn ProcessRunner, port: HostPort, protocol
         cwd: None,
         env: Vec::new(),
         limit,
+        idle: None,
         sink: &crate::formats::discard,
         host_env: &crate::host_env::EMPTY,
     };
