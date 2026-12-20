@@ -91,11 +91,18 @@ const SLEEPS: [(&str, usize, &str); 15] = [
 ];
 
 /// The files whose tests let a bound port go on purpose, and why.
-const PORTS_LET_GO: [(&str, usize, &str); 1] = [(
-    "crates/isothrum-runner/src/net.rs",
-    1,
-    "`reachable` said no to a listener let go: the port let go is the subject",
-)];
+const PORTS_LET_GO: [(&str, usize, &str); 2] = [
+    (
+        "crates/isothrum-machine/src/net.rs",
+        2,
+        "`port_free` for one protocol on a number the other holds: the other protocol's port 0 picks it (outside both protocols' excluded ranges on Windows), and its side is let go once the number is held",
+    ),
+    (
+        "crates/isothrum-runner/src/net.rs",
+        1,
+        "`reachable` said no to a listener let go: the port let go is the subject",
+    ),
+];
 
 /// The stand-in programs each file's tests write fresh (`write_executable`), and why they aren't
 /// installed once.
