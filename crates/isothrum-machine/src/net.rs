@@ -300,11 +300,19 @@ mod tests {
         // "free" is shown on a port number held for the other protocol, whose sockets are apart.
         // The other protocol's side of a port number is free unless another process holds it: the
         // other tests running beside this one hold loopback ports of both, so a number they hold
-        // too is passed over for the next one the system gives.
+        // too is passed over for the next one. Each number is one the other protocol's port 0 gave:
+        // Windows keeps a protocol's excluded ranges (Hyper-V's, WinNAT's, a hundred ports each)
+        // from that protocol's port 0 alone, and gives TCP's port 0 in sequence, so the numbers
+        // TCP gives can all fall in one range excluded for UDP, where no UDP bind is let through.
         const TRIES: usize = 20;
         // TCP: held on the loopback, then on every address (which answers on the loopback too).
-        let held: Vec<_> = (0..TRIES).map(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port")).collect();
-        let ports: Vec<_> = held.iter().map(|l| l.local_addr().expect("its port").port()).collect();
+        let held: Vec<_> = (0..TRIES)
+            .filter_map(|_| {
+                let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).ok()?.local_addr().ok()?.port();
+                TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok().map(|socket| (port, socket))
+            })
+            .collect();
+        let ports: Vec<_> = held.iter().map(|&(port, _)| port).collect();
         isothrum_test_support::assert_every!(&ports, |&&port: &&u16| !port_free(port, Protocol::Tcp));
         assert!(
             ports.iter().any(|&port| port_free(port, Protocol::Udp)),
@@ -314,8 +322,13 @@ mod tests {
         let wide = everywhere.local_addr().expect("its port").port();
         assert!(!port_free(wide, Protocol::Tcp), "a listener on every address holds it");
         // UDP: its own sockets, apart from TCP's.
-        let udp: Vec<_> = (0..TRIES).map(|_| UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port")).collect();
-        let datagrams: Vec<_> = udp.iter().map(|s| s.local_addr().expect("its port").port()).collect();
+        let udp: Vec<_> = (0..TRIES)
+            .filter_map(|_| {
+                let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?.local_addr().ok()?.port();
+                UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).ok().map(|socket| (port, socket))
+            })
+            .collect();
+        let datagrams: Vec<_> = udp.iter().map(|&(port, _)| port).collect();
         isothrum_test_support::assert_every!(&datagrams, |&&port: &&u16| !port_free(port, Protocol::Udp));
         assert!(
             datagrams.iter().any(|&port| port_free(port, Protocol::Tcp)),
