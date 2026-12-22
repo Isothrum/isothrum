@@ -9,6 +9,16 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.2.2] — 2026-12-21
+
+### Fixed
+
+- **isothrum-machine's port test steady on Windows.** It held 20 TCP ports from port 0 and
+  expected one of them free for UDP; Windows keeps each protocol's excluded port ranges (Hyper-V's,
+  WinNAT's) apart and hands out TCP's port 0 in sequence, so all 20 could fall in a range excluded
+  for UDP and the test failed. Each number tried is now one the other protocol's port 0 gave, held
+  until both protocols hold it. Only the tests changed: the `isothrum` binary is as in 6.2.1.
+
 ## [6.2.1] — 2026-12-17
 
 ### Fixed
