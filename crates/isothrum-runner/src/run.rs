@@ -331,7 +331,14 @@ impl<'r> Running<'r> {
                 self.driver.probe(cx).await?;
                 self.act(cx, act).await?;
                 self.record_found(cx, emitter, by).await?;
-                let (seen, state) = self.driver.observe(cx).await?;
+                let (mut seen, mut state) = self.driver.observe(cx).await?;
+                // A machine between two states (a controller powering itself off) is looked at
+                // again, for a while, before the run is said not to be ready.
+                let settled_by = tokio::time::Instant::now() + operate::SETTLE;
+                while operate::unsettled(op, &seen, state) && tokio::time::Instant::now() < settled_by {
+                    tokio::time::sleep(operate::SETTLE_EVERY).await;
+                    (seen, state) = self.driver.observe(cx).await?;
+                }
                 self.keep_seen(&seen)?;
                 operate::not_whole(op, &seen, state)?;
                 if matches!(op, Op::Up | Op::Resume | Op::Update) {

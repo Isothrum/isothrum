@@ -203,3 +203,93 @@ async fn an_esxi_shell_gets_the_secrets_given() {
     let bare = run.console_command("web", None).await.expect("a shell");
     assert!(bare.env.iter().all(|(k, _)| k != "ESXI_PASSWORD"), "none given, none passed");
 }
+
+/// What libvirt holds of a stack whose controller powers itself off at the end of its set-up: the
+/// controller's state, and how many more `status` reads call it `inaccessible` while it goes down
+/// (`usize::MAX`: it never settles).
+#[derive(Debug, Default)]
+struct GoingDown {
+    up: bool,
+    inaccessible_reads: usize,
+    reads: usize,
+}
+
+/// Vagrant over libvirt for [`GoingDown`]: `web` runs, the controller reads `inaccessible` for
+/// its reads left, then `shutoff`.
+fn going_down(stack: &Mutex<GoingDown>, call: &Call) -> Reply {
+    vagrant_answer(stack, call, |stack, args| match args {
+        // The status's look at a VM's console: none here.
+        _ if call.program == "virsh" => Reply::fail(1, "error: no console"),
+        ["up", "--provider", "libvirt", ..] => {
+            for m in ["controller", "web"] {
+                let dot = call.env("VAGRANT_DOTFILE_PATH").expect("the dotfile folder");
+                let dir = Path::new(dot).join("machines").join(m).join("libvirt");
+                std::fs::create_dir_all(&dir).expect("its folder");
+                std::fs::write(dir.join("id"), format!("uuid-{m}")).expect("its id");
+            }
+            stack.up = true;
+            Reply::ok("==> controller: Running provisioner: halt (shell)...")
+        }
+        ["status", "--machine-readable"] => {
+            stack.reads += 1;
+            let controller = if !stack.up {
+                "not_created"
+            } else if stack.inaccessible_reads > 0 {
+                stack.inaccessible_reads = stack.inaccessible_reads.saturating_sub(usize::from(stack.inaccessible_reads != usize::MAX));
+                "inaccessible"
+            } else {
+                "shutoff"
+            };
+            let web = if stack.up { "running" } else { "not_created" };
+            Reply::ok(&format!(
+                "1794305819,controller,provider-name,libvirt\n1794305819,controller,state,{controller}\n1794305819,web,provider-name,libvirt\n1794305819,web,state,{web}"
+            ))
+        }
+        ["port", m, "--machine-readable"] => Reply::ok(&format!("1794305819,{m},forwarded_port,22,2222")),
+        ["plugin", "list", "--machine-readable"] => {
+            Reply::ok("1794305819,,plugin-name,vagrant-libvirt\n1794305819,,plugin-version,0.12.2%!(VAGRANT_COMMA) global")
+        }
+        ["ssh-config", m] => Reply::ok(&format!("Host {m}\n  HostName 192.168.121.10\n  User vagrant\n  Port 22\n")),
+        ["box", "list", ..] => Reply::ok(""),
+        _ => panic!("a call the model doesn't know: {}", call.line()),
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_controller_read_inaccessible_while_it_powers_itself_off_leaves_the_start_ready() {
+    // Regression: GOAD-Light's start on libvirt read its controller `inaccessible` 25 seconds after
+    // its `halt`, and failed not ready; a moment later it read `shutoff`.
+    let (stack, _fake, _root, project, runner) = a_modelled_vagrant_stack::<GoingDown>(going_down);
+    stack.lock().unwrap().inaccessible_reads = 2;
+    let run = runner.open(&project, None).expect("opened");
+    let opts = RunOptions::new().with_provider(crate::Provider::Libvirt);
+
+    run.up(&opts, &Recorder::new()).await.expect("ready once the controller is off");
+    let status = run.status_with(&opts).await.expect("status");
+    assert_eq!(status.state, RunState::Ready, "{:?}", status.machines);
+    let machines: Vec<(&str, &MachineState)> = status.machines.iter().map(|m| (m.name.as_str(), &m.state)).collect();
+    assert_eq!(machines, [("controller", &MachineState::Stopped), ("web", &MachineState::Running)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_stays_in_a_state_of_its_own_fails_the_start_after_a_while() {
+    let (stack, _fake, _root, project, runner) = a_modelled_vagrant_stack::<GoingDown>(going_down);
+    stack.lock().unwrap().inaccessible_reads = usize::MAX;
+    let run = runner.open(&project, None).expect("opened");
+    let opts = RunOptions::new().with_provider(crate::Provider::Libvirt);
+
+    let started = tokio::time::Instant::now();
+    let e = run.up(&opts, &Recorder::new()).await.expect_err("never settles");
+    assert_eq!(e.code(), ErrorCode::NotReady, "{e}");
+    assert!(
+        matches!(&e, crate::Error::NotReady { detail, .. } if detail == "`controller` inaccessible"),
+        "{e:?}"
+    );
+    assert!(
+        started.elapsed() >= crate::run::operate::SETTLE,
+        "looked again for a while: {:?}",
+        started.elapsed()
+    );
+    let reads = stack.lock().unwrap().reads;
+    assert!(reads > 2 && reads < 30, "a look every few seconds, not a busy loop: {reads}");
+}

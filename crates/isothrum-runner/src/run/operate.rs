@@ -330,6 +330,31 @@ fn refuse_from(op: Op, recorded: Option<RunState>, name: &crate::RunName) -> Res
     }
 }
 
+/// How long an operation whose goal is a ready run looks again at machines still between two
+/// states ([`unsettled`]) before it says which aren't ready.
+pub(super) const SETTLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How often it looks again meanwhile.
+pub(super) const SETTLE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether the run of an operation whose goal is a ready run (`up`, `resume`, `update`) reads
+/// failed only through machines in a state of their own (`Unknown`), every other one running,
+/// stopped or exited well: one still between two states, worth a second look. A project's
+/// controller powers itself off at the end of its provisioning, and libvirt's Vagrant plugin calls
+/// it `inaccessible` for a moment as it goes down (GOAD-Light's start read it 25 seconds after its
+/// `halt`, and failed, ready a moment later). A machine absent, or exited in error, is final.
+pub(super) fn unsettled(op: Op, seen: &Seen, state: RunState) -> bool {
+    super::op_goal(op) == Some(RunState::Ready)
+        && state == RunState::Failed
+        && seen.machines.iter().any(|m| matches!(m.state, MachineState::Unknown(_)))
+        && seen.machines.iter().all(|m| {
+            matches!(
+                m.state,
+                MachineState::Running | MachineState::Stopped | MachineState::Exited(0) | MachineState::Unknown(_)
+            )
+        })
+}
+
 /// An operation whose goal is a ready run (`up`, `resume`, `update`) whose tool ended well, but
 /// whose run its tool says isn't whole (a service removed while it started, a machine that died):
 /// `not_ready`, naming the machines that aren't, never a ready run with fewer machines.
