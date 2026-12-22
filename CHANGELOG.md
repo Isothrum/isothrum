@@ -11,6 +11,10 @@ Terraform), usable on any project of those formats.
 
 ### Fixed
 
+- **A tool that prints much no longer freezes a run on Windows.** Each line read left a thread
+  waiting for the tool's exit; after some 500 lines no thread was left to read its output, and the
+  tool blocked for good on its next line: GOAD-Light's `vagrant up` stopped partway through its
+  provisioning. One thread now waits for each tool, however much it prints.
 - **A start waits for a machine still between two states.** A start, resume or update read the
   run's machines once when its tool ended, and a machine in a state of its own failed it as not
   ready. A project's controller powers itself off at the end of its provisioning, and libvirt's

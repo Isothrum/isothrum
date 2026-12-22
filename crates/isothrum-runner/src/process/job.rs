@@ -35,6 +35,7 @@ use std::sync::Arc;
 
 use process_wrap::tokio::ChildWrapper;
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
+use tokio::task::JoinHandle;
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, STILL_ACTIVE, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
@@ -83,6 +84,7 @@ pub(super) fn spawn(mut launch: Launch) -> io::Result<Box<dyn ChildWrapper>> {
         stdout: Some(ChildStdout::from_std(std::process::ChildStdout::from(OwnedHandle::from(stdout)))?),
         stderr: Some(ChildStderr::from_std(std::process::ChildStderr::from(OwnedHandle::from(stderr)))?),
         stdin: held,
+        waiting: None,
         exited: None,
     }))
 }
@@ -383,6 +385,9 @@ struct JobChild {
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
+    /// The one thread that waits for its exit, once asked for: kept when a `wait` is dropped (a
+    /// `select!` drops it at each line read), since the thread itself can't be called off.
+    waiting: Option<JoinHandle<io::Result<Option<ExitStatus>>>>,
     /// How it exited, once seen.
     exited: Option<ExitStatus>,
 }
@@ -455,10 +460,15 @@ impl ChildWrapper for JobChild {
             if let Some(status) = self.exited {
                 return Ok(status);
             }
-            let process = Arc::clone(&self.process);
-            let status = tokio::task::spawn_blocking(move || wait_for(&process, INFINITE))
-                .await
-                .map_err(io::Error::other)??;
+            let process = &self.process;
+            let waiting = self.waiting.get_or_insert_with(|| {
+                let process = Arc::clone(process);
+                tokio::task::spawn_blocking(move || wait_for(&process, INFINITE))
+            });
+            let waited = waiting.await;
+            // It answered: awaited again, it would panic.
+            self.waiting = None;
+            let status = waited.map_err(io::Error::other)??;
             let status = status.ok_or_else(|| io::Error::other("the tool's wait returned before it exited"))?;
             self.exited = Some(status);
             Ok(status)

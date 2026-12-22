@@ -287,3 +287,40 @@ fn a_tool_starts_in_the_c_locale_and_the_specs_variables_come_after() {
     at("LC_ALL", None);
     assert!(at("LC_TIME", Some("C")) < at("LC_TIME", Some("en_GB.UTF-8")), "the spec's own last: {env:?}");
 }
+
+/// Regression: on Windows, each line read asked anew whether the tool had exited, and each ask
+/// left a thread waiting until it did. Past tokio's 512 blocking threads nothing read the tool's
+/// output any more: GOAD-Light's `vagrant up` blocked on its full pipe for good. Here the runtime
+/// has the three threads a tool takes (one read of each output, one wait for its exit), and the
+/// tool prints many times what its pipe holds: it can't exit unless it is read.
+#[test]
+fn a_tool_that_prints_many_lines_is_read_to_its_end_on_a_few_threads() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(3)
+        .build()
+        .unwrap();
+    let job = if cfg!(windows) {
+        spec("cmd", &["/C", "for /L %i in (1,1,2000) do @echo a line long enough to fill the pipe: %i"])
+    } else {
+        spec(
+            "sh",
+            &[
+                "-c",
+                "i=1; while [ $i -le 2000 ]; do echo a line long enough to fill the pipe: $i; i=$((i+1)); done",
+            ],
+        )
+    };
+    let mut lines = Vec::new();
+    let ended = runtime.block_on(async {
+        let processes = SystemProcesses::default();
+        let mut on_line = |_, line: &str| lines.push(line.trim_end().to_owned());
+        tokio::time::timeout(Duration::from_secs(60), processes.run(&job, &mut on_line)).await
+    });
+    let exit = ended.expect("the tool's output is read to its end").unwrap();
+    assert!(exit.success(), "{exit:?}");
+    assert_eq!(
+        lines,
+        (1..=2000).map(|i| format!("a line long enough to fill the pipe: {i}")).collect::<Vec<_>>()
+    );
+}
