@@ -203,3 +203,87 @@ async fn an_esxi_shell_gets_the_secrets_given() {
     let bare = run.console_command("web", None).await.expect("a shell");
     assert!(bare.env.iter().all(|(k, _)| k != "ESXI_PASSWORD"), "none given, none passed");
 }
+
+/// What the hypervisor holds of a stack whose controller powers itself off at the end of its set-up:
+/// whether it is up, how many more `status` reads call the controller by a state between two
+/// (`usize::MAX`: it never settles), and the reads made.
+#[derive(Debug, Default)]
+struct GoingDown {
+    up: bool,
+    between_reads: usize,
+    reads: usize,
+}
+
+/// Vagrant over VirtualBox for [`GoingDown`]: `web` runs, the controller reads `stopping` (a state
+/// between two, as vagrant-libvirt's `inaccessible` is) for its reads left, then `poweroff`.
+/// VirtualBox, not libvirt: the tests run on every system.
+fn going_down(stack: &Mutex<GoingDown>, call: &Call) -> Reply {
+    vagrant_answer(stack, call, |stack, args| match args {
+        ["up", "--provider", "virtualbox", ..] => {
+            for m in ["controller", "web"] {
+                record(call, m);
+            }
+            stack.up = true;
+            Reply::ok("==> controller: Running provisioner: halt (shell)...")
+        }
+        ["status", "--machine-readable"] => {
+            stack.reads += 1;
+            let controller = if !stack.up {
+                "not_created"
+            } else if stack.between_reads > 0 {
+                if stack.between_reads != usize::MAX {
+                    stack.between_reads -= 1;
+                }
+                "stopping"
+            } else {
+                "poweroff"
+            };
+            let web = if stack.up { "running" } else { "not_created" };
+            Reply::ok(&format!(
+                "1794305819,controller,provider-name,virtualbox\n1794305819,controller,state,{controller}\n1794305819,web,provider-name,virtualbox\n1794305819,web,state,{web}"
+            ))
+        }
+        ["port", m, "--machine-readable"] => Reply::ok(&format!("1794305819,{m},forwarded_port,22,2222")),
+        ["box", "list", ..] => Reply::ok(""),
+        _ => panic!("a call the model doesn't know: {}", call.line()),
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_controller_read_between_two_states_while_it_powers_itself_off_leaves_the_start_ready() {
+    // Regression: GOAD-Light's start on libvirt read its controller `inaccessible` 25 seconds after
+    // its `halt`, and failed not ready; a moment later it read `shutoff`.
+    let (stack, _fake, _root, project, runner) = a_modelled_vagrant_stack::<GoingDown>(going_down);
+    stack.lock().unwrap().between_reads = 2;
+    let run = runner.open(&project, None).expect("opened");
+    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+
+    run.up(&opts, &Recorder::new()).await.expect("ready once the controller is off");
+    let status = run.status_with(&opts).await.expect("status");
+    assert_eq!(status.state, RunState::Ready, "{:?}", status.machines);
+    let machines: Vec<(&str, &MachineState)> = status.machines.iter().map(|m| (m.name.as_str(), &m.state)).collect();
+    assert_eq!(machines, [("controller", &MachineState::Stopped), ("web", &MachineState::Running)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_stays_in_a_state_of_its_own_fails_the_start_after_a_while() {
+    let (stack, _fake, _root, project, runner) = a_modelled_vagrant_stack::<GoingDown>(going_down);
+    stack.lock().unwrap().between_reads = usize::MAX;
+    let run = runner.open(&project, None).expect("opened");
+    let opts = RunOptions::new().with_provider(crate::Provider::Virtualbox);
+
+    let started = tokio::time::Instant::now();
+    let e = run.up(&opts, &Recorder::new()).await.expect_err("never settles");
+    assert_eq!(e.code(), ErrorCode::NotReady, "{e}");
+    assert!(
+        matches!(&e, crate::Error::NotReady { detail, .. } if detail == "`controller` stopping"),
+        "{e:?}"
+    );
+    assert!(
+        started.elapsed() >= crate::run::operate::SETTLE,
+        "looked again for a while: {:?}",
+        started.elapsed()
+    );
+    let reads = stack.lock().unwrap().reads;
+    assert!(reads > 2 && reads < 30, "a look every few seconds, not a busy loop: {reads}");
+}

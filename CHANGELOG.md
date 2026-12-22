@@ -9,6 +9,16 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A start waits for a machine still between two states.** A start, resume or update read the
+  run's machines once when its tool ended, and a machine in a state of its own failed it as not
+  ready. A project's controller powers itself off at the end of its provisioning, and libvirt's
+  Vagrant plugin calls it `inaccessible` for a moment as it goes down: GOAD-Light's start on
+  libvirt failed on it, ready a moment later. The run is now read again every 5 seconds, for up to
+  a minute, while a machine is in such a state and every other one runs, is stopped or exited
+  well. A machine absent, or exited in error, still fails at once.
+
 ## [6.2.2] — 2026-12-21
 
 ### Fixed
