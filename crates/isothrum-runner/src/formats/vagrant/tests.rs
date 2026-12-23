@@ -327,7 +327,7 @@ async fn park_suspends_or_halts_and_esxi_refusing_a_vm_already_off_is_halted() {
 }
 
 /// Regression: pausing GOAD-Light on Hyper-V failed ("Failed to suspend VM") on its controller,
-/// which powers itself off once the lab is set up, and the VMs it did pause kept their memory.
+/// which powers itself off once the project is set up, and the VMs it did pause kept their memory.
 #[tokio::test]
 async fn pausing_on_hyperv_saves_the_recorded_vms_and_never_asks_vagrant_to_suspend() {
     let f = Fixture::new();
