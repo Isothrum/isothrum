@@ -9,6 +9,8 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.2.3] — 2026-12-23
+
 ### Fixed
 
 - **A tool that prints much no longer freezes a run on Windows.** Each line read left a thread
