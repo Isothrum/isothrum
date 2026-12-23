@@ -9,6 +9,22 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.2.3] — 2026-12-23
+
+### Fixed
+
+- **A tool that prints much no longer freezes a run on Windows.** Each line read left a thread
+  waiting for the tool's exit; after some 500 lines no thread was left to read its output, and the
+  tool blocked for good on its next line: GOAD-Light's `vagrant up` stopped partway through its
+  provisioning. One thread now waits for each tool, however much it prints.
+- **A start waits for a machine still between two states.** A start, resume or update read the
+  run's machines once when its tool ended, and a machine in a state of its own failed it as not
+  ready. A project's controller powers itself off at the end of its provisioning, and libvirt's
+  Vagrant plugin calls it `inaccessible` for a moment as it goes down: GOAD-Light's start on
+  libvirt failed on it, ready a moment later. The run is now read again every 5 seconds, for up to
+  a minute, while a machine is in such a state and every other one runs, is stopped or exited
+  well. A machine absent, or exited in error, still fails at once.
+
 ## [6.2.2] — 2026-12-21
 
 ### Fixed
