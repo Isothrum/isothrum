@@ -9,6 +9,14 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pausing a run on Hyper-V saves its VMs.** It failed when one of them was already off, as a
+  project's controller is once it has powered itself off, with the others paused but the run not
+  parked. Paused VMs also kept the computer's memory and were lost at its restart: Vagrant's
+  `suspend` only freezes them. They are now saved to disk, a VM that is off is left alone, and a
+  resume starts them where they were.
+
 ## [6.2.3] — 2026-12-23
 
 ### Fixed

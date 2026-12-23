@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(unix)]
 use super::screen::monitor_socket;
+use crate::cli::hyperv::is_vm_id;
 use crate::events::WarningCode;
 use crate::formats::{SeenPort, ToolCx};
 use crate::port::{GuestPort, HostPort};
@@ -108,13 +109,8 @@ fn unknown(cx: &ToolCx<'_>, machines: &[String], why: &str) -> BTreeMap<String, 
     BTreeMap::new()
 }
 
-/// A Hyper-V VM's id as Vagrant records it (a GUID): with the machine's name ([`is_name`]), the
-/// only text the script is given.
-fn is_vm_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-}
-
-/// A machine's name as the script may say it: letters, digits, `-` and `_`.
+/// A machine's name as the script may say it: letters, digits, `-` and `_`. With the VM's id
+/// ([`is_vm_id`]), the only text the script is given.
 fn is_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
@@ -205,9 +201,6 @@ Address         Port        Address         Port
 
     #[test]
     fn the_script_names_each_vm_by_its_checked_id() {
-        assert!(is_vm_id("8f92fe42-393c-4362-a73c-a9a32e95401b"));
-        assert!(!is_vm_id("8f92fe42'; Remove-Item x"));
-        assert!(!is_vm_id(""));
         assert!(is_name("web") && !is_name("web'; x"));
         let script = hyperv_script(&[("web".into(), "8f92fe42-393c-4362-a73c-a9a32e95401b".into())]);
         assert!(script.contains("Get-VM -Id '8f92fe42-393c-4362-a73c-a9a32e95401b'"), "{script}");
