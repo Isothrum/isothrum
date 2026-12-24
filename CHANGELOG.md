@@ -9,6 +9,8 @@ Terraform), usable on any project of those formats.
 
 ## [Unreleased]
 
+## [6.2.4] — 2026-12-24
+
 ### Fixed
 
 - **Pausing a run on Hyper-V saves its VMs.** It failed when one of them was already off, as a
