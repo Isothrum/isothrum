@@ -8,7 +8,7 @@
 //! |---|---|
 //! | up | the preamble, then `up --provider <p>`: ready once it exits 0, after the last provisioner |
 //! | down | `destroy -f`, then the dotfile reset (what is left by id goes to [`FormatDriver::destroy_by_id`]) |
-//! | park | `suspend` (Pause), `halt` (Shutdown) |
+//! | park | `suspend` (Pause; on Hyper-V the VMs saved by their recorded ids, [`Vagrant::save_hyperv`]), `halt` (Shutdown) |
 //! | resume | refused naming the machines destroyed outside the run ([`gone`]); else the preamble, then `up --provider <p> --no-provision` |
 //! | update, provision | `up --provider <p> --provision [machine]` |
 //! | attach, retire | `up --provider <p> <machine>`, `destroy -f <machine>` |
@@ -60,7 +60,7 @@ use self::protocols::Declared;
 use super::{Change, FormatDriver, Found, Ran, Seen, SeenMachine, SeenPort, ToolCx, tool_error};
 use crate::Result;
 use crate::cli::vagrant::{self, Failure, Provision, Verb};
-use crate::cli::{Call, CliError, vboxmanage};
+use crate::cli::{Call, CliError, hyperv, vboxmanage};
 use crate::console::ShellCommand;
 use crate::error::{Error, ProviderNeed};
 use crate::events::WarningCode;
@@ -140,6 +140,20 @@ impl Vagrant {
         retrying(cx.warn, verb_word(verb), rerun, PATIENCE, || vagrant::act(&call, verb, machines)).await
     }
 
+    /// The run's Hyper-V VMs saved to disk, by their recorded ids. Vagrant's `suspend` only
+    /// pauses them: they keep the computer's memory and are lost when it restarts; and it fails
+    /// on a VM already off (a controller that powered itself off), the others left unparked. An
+    /// `up` starts a saved VM where it was.
+    async fn save_hyperv(&self, cx: &ToolCx<'_>) -> Result<()> {
+        let ids: Vec<String> = dot(cx)
+            .recorded()?
+            .into_iter()
+            .filter(|r| r.provider == Provider::Hyperv.id())
+            .map(|r| r.id)
+            .collect();
+        hyperv::save(&call(cx, CALL_LIMIT), &ids).await.map_err(|e| tool_error("park", e))
+    }
+
     /// Each machine `status` lists, with its state label.
     async fn status(&self, cx: &ToolCx<'_>) -> Result<std::collections::BTreeMap<String, String>> {
         self.read_states(cx).await.map_err(|e| vagrant_error(cx, "status", e))
@@ -213,6 +227,9 @@ impl FormatDriver for Vagrant {
     }
 
     async fn park(&self, cx: &ToolCx<'_>, mode: Park) -> Result<()> {
+        if mode == Park::Pause && cx.provider == Some(Provider::Hyperv) {
+            return self.save_hyperv(cx).await;
+        }
         let verb = match mode {
             Park::Pause => Verb::Suspend,
             Park::Shutdown => Verb::Halt,
