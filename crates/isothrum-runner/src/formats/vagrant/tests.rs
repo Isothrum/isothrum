@@ -326,6 +326,34 @@ async fn park_suspends_or_halts_and_esxi_refusing_a_vm_already_off_is_halted() {
     Vagrant.park(&cx(&f, &fake, LIBVIRT), Park::Shutdown).await.expect("already off is halted");
 }
 
+/// Regression: pausing GOAD-Light on Hyper-V failed ("Failed to suspend VM") on its controller,
+/// which powers itself off once the project is set up, and the VMs it did pause kept their memory.
+#[tokio::test]
+async fn pausing_on_hyperv_saves_the_recorded_vms_and_never_asks_vagrant_to_suspend() {
+    let f = Fixture::new();
+    f.made("web", "hyperv", "8f92fe42-393c-4362-a73c-a9a32e95401b");
+    f.made("controller", "hyperv", "1b2c3d4e-0000-4362-a73c-a9a32e95401b");
+    f.made("web", "virtualbox", "uuid-web");
+    let hyperv = Some(Provider::Hyperv);
+    let fake = FakeProcesses::script()
+        .expect_times("powershell", 1, Reply::ok(""))
+        .expect_times("vagrant halt", 1, Reply::ok(""))
+        .build();
+    Vagrant.park(&cx(&f, &fake, hyperv), Park::Pause).await.expect("saved");
+    let made = fake.made("powershell");
+    let script = made.first().and_then(|c| c.args.last()).expect("a script");
+    assert!(
+        script.contains("8f92fe42") && script.contains("1b2c3d4e") && !script.contains("uuid-web"),
+        "{script}"
+    );
+    Vagrant.park(&cx(&f, &fake, hyperv), Park::Shutdown).await.expect("halted");
+    assert_eq!(verbs(&fake).last().map(String::as_str), Some("vagrant halt"));
+
+    let refused = FakeProcesses::script().expect("powershell", Reply::fail(1, "not enough disk space")).build();
+    let e = Vagrant.park(&cx(&f, &refused, hyperv), Park::Pause).await.expect_err("not saved");
+    assert_eq!(e.code(), crate::ErrorCode::ToolFailed, "{e}");
+}
+
 #[tokio::test]
 async fn resume_boots_without_provisioning_and_update_and_provision_provision() {
     let f = Fixture::new();

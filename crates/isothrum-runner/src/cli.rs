@@ -11,6 +11,7 @@
 
 pub(crate) mod compose;
 pub(crate) mod docker;
+pub(crate) mod hyperv;
 mod installed;
 pub(crate) mod listener;
 pub(crate) mod prlctl;
